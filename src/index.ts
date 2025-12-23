@@ -256,6 +256,18 @@ app.post("/trade/buy", async (req: Request, res: Response) => {
       });
     }
 
+    // Map limit_order_retry from snake_case to camelCase if provided
+    const limitOrderRetry = req.body.limit_order_retry
+      ? {
+          enabled:
+            req.body.limit_order_retry.enabled !== undefined
+              ? req.body.limit_order_retry.enabled
+              : true,
+          checkDelayMs: req.body.limit_order_retry.check_delay_ms,
+          priceOffset: req.body.limit_order_retry.price_offset,
+        }
+      : undefined;
+
     const result = await bybitClient.placeOrder({
       symbol: symbol.toUpperCase(),
       side: "Buy",
@@ -264,6 +276,7 @@ app.post("/trade/buy", async (req: Request, res: Response) => {
       price: orderType === "Limit" ? price : undefined,
       stopLoss: stop_loss,
       takeProfit: take_profit,
+      limitOrderRetry,
     });
 
     if (result.success) {
@@ -354,6 +367,18 @@ app.post("/trade/sell", async (req: Request, res: Response) => {
       });
     }
 
+    // Map limit_order_retry from snake_case to camelCase if provided
+    const limitOrderRetry = req.body.limit_order_retry
+      ? {
+          enabled:
+            req.body.limit_order_retry.enabled !== undefined
+              ? req.body.limit_order_retry.enabled
+              : true,
+          checkDelayMs: req.body.limit_order_retry.check_delay_ms,
+          priceOffset: req.body.limit_order_retry.price_offset,
+        }
+      : undefined;
+
     const result = await bybitClient.placeOrder({
       symbol: symbol.toUpperCase(),
       side: "Sell",
@@ -362,6 +387,7 @@ app.post("/trade/sell", async (req: Request, res: Response) => {
       price: orderType === "Limit" ? price : undefined,
       stopLoss: stop_loss,
       takeProfit: take_profit,
+      limitOrderRetry,
     });
 
     if (result.success) {
@@ -495,6 +521,28 @@ app.post("/trade/close", async (req: Request, res: Response) => {
  *                 price: 50000
  *                 stop_loss: 49000
  *                 take_profit: 51000
+ *             buyLimitWithRetry:
+ *               summary: Buy order (Limit with retry configuration)
+ *               value:
+ *                 action: "buy"
+ *                 symbol: "ETHUSDT"
+ *                 quantity: 0.1
+ *                 order_type: "Limit"
+ *                 price: 3000
+ *                 limit_order_retry:
+ *                   enabled: true
+ *                   check_delay_ms: 5000
+ *                   price_offset: 0.0001
+ *             buyLimitNoRetry:
+ *               summary: Buy order (Limit without retry)
+ *               value:
+ *                 action: "buy"
+ *                 symbol: "BTCUSDT"
+ *                 quantity: 0.001
+ *                 order_type: "Limit"
+ *                 price: 50000
+ *                 limit_order_retry:
+ *                   enabled: false
  *             tradingViewFormat:
  *               summary: TradingView format (also supported)
  *               value:
@@ -504,13 +552,36 @@ app.post("/trade/close", async (req: Request, res: Response) => {
  *                 price: "50000"
  *                 trigger_time: "2024-01-01T00:00:00Z"
  *                 strategy_id: "cc5b9148-0321-4200-8df7-99f48d95b390"
+ *             tradingViewFormatWithRetry:
+ *               summary: TradingView format with limit order retry
+ *               value:
+ *                 side: "sell"
+ *                 symbol: "ETHUSDT.P"
+ *                 qty: "0.1"
+ *                 price: "3000"
+ *                 limit_order_retry:
+ *                   enabled: true
+ *                   check_delay_ms: 10000
+ *                   price_offset: 0.0005
  *             sell:
- *               summary: Sell order
+ *               summary: Sell order (Market)
  *               value:
  *                 action: "sell"
  *                 symbol: "ETHUSDT"
  *                 quantity: 0.1
  *                 order_type: "Market"
+ *             sellLimitWithRetry:
+ *               summary: Sell order (Limit with retry configuration)
+ *               value:
+ *                 action: "sell"
+ *                 symbol: "ETHUSDT"
+ *                 quantity: 0.1
+ *                 order_type: "Limit"
+ *                 price: 3000
+ *                 limit_order_retry:
+ *                   enabled: true
+ *                   check_delay_ms: 5000
+ *                   price_offset: 0.0001
  *             close:
  *               summary: Close position
  *               value:
@@ -631,6 +702,18 @@ app.post("/webhook", async (req: Request, res: Response) => {
           required: ["action", "symbol", "quantity", "price"],
         });
       }
+      // Map limit_order_retry from snake_case to camelCase if provided
+      const limitOrderRetry = data.limit_order_retry
+        ? {
+            enabled:
+              data.limit_order_retry.enabled !== undefined
+                ? data.limit_order_retry.enabled
+                : true,
+            checkDelayMs: data.limit_order_retry.check_delay_ms,
+            priceOffset: data.limit_order_retry.price_offset,
+          }
+        : undefined;
+
       result = await bybitClient.placeOrder({
         symbol,
         side: "Buy",
@@ -639,6 +722,7 @@ app.post("/webhook", async (req: Request, res: Response) => {
         price: orderType === "Limit" ? price : undefined,
         stopLoss: data.stop_loss,
         takeProfit: data.take_profit,
+        limitOrderRetry,
       });
     } else if (action === "sell") {
       // Quantity is required for buy/sell actions
@@ -656,6 +740,18 @@ app.post("/webhook", async (req: Request, res: Response) => {
           required: ["action", "symbol", "quantity", "price"],
         });
       }
+      // Map limit_order_retry from snake_case to camelCase if provided
+      const limitOrderRetry = data.limit_order_retry
+        ? {
+            enabled:
+              data.limit_order_retry.enabled !== undefined
+                ? data.limit_order_retry.enabled
+                : true,
+            checkDelayMs: data.limit_order_retry.check_delay_ms,
+            priceOffset: data.limit_order_retry.price_offset,
+          }
+        : undefined;
+
       result = await bybitClient.placeOrder({
         symbol,
         side: "Sell",
@@ -664,6 +760,7 @@ app.post("/webhook", async (req: Request, res: Response) => {
         price: orderType === "Limit" ? price : undefined,
         stopLoss: data.stop_loss,
         takeProfit: data.take_profit,
+        limitOrderRetry,
       });
     } else if (action === "close") {
       result = await bybitClient.closePosition(symbol);

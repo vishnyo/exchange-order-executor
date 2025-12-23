@@ -14,6 +14,12 @@ interface InstrumentInfo {
   qtyStep?: string;
   minOrderQty?: string;
   maxOrderQty?: string;
+  priceFilter?: {
+    minPrice?: string;
+    maxPrice?: string;
+    tickSize?: string; // Price step (priceStep)
+  };
+  tickSize?: string; // Price step (alternative location)
 }
 
 export class BybitClientSDK {
@@ -163,6 +169,26 @@ export class BybitClientSDK {
   }
 
   async placeOrder(params: PlaceOrderParams): Promise<OrderResult> {
+    // If it's a Limit order with retry enabled, use the retry logic
+    if (
+      params.orderType === "Limit" &&
+      params.limitOrderRetry?.enabled !== false
+    ) {
+      return await this.placeLimitOrderWithRetry(params);
+    }
+
+    // Use internal method to place order without retry logic
+    return await this._placeOrderInternal(params);
+  }
+
+  /**
+   * Internal method to place orders without retry logic (to avoid infinite recursion)
+   * @param params - Order parameters
+   * @returns Order result
+   */
+  private async _placeOrderInternal(
+    params: PlaceOrderParams
+  ): Promise<OrderResult> {
     try {
       // Validate and adjust quantity before placing order
       const quantityValidation = await this.validateAndAdjustQuantity(
@@ -204,9 +230,83 @@ export class BybitClientSDK {
       });
 
       if (result.retCode === 0) {
+        const orderData = result.result as {
+          orderId?: string;
+          avgPrice?: string;
+          price?: string;
+          orderStatus?: string;
+          cumExecValue?: string;
+          cumExecQty?: string;
+        };
+
+        // For Limit orders, don't trust the immediate orderStatus from submitOrder
+        // Bybit may return "Filled" status immediately even though the order is still pending
+        // Only Market orders can be immediately filled, or Limit orders with actual execution data
+        const isMarketOrder = params.orderType === "Market";
+        const immediateStatus = orderData.orderStatus || "";
+
+        // Check if we have actual execution data (proves the order was filled)
+        const hasExecutionData = !!(
+          orderData.avgPrice ||
+          (orderData.cumExecValue && orderData.cumExecQty)
+        );
+
+        // Only consider it filled if:
+        // 1. It's a Market order with "Filled" status, OR
+        // 2. We have actual execution data (avgPrice or cumExecValue/cumExecQty)
+        // For Limit orders without execution data, we'll check status later in retry logic
+        const isFilled: boolean =
+          (isMarketOrder &&
+            (immediateStatus === "Filled" ||
+              immediateStatus === "PartiallyFilled")) ||
+          hasExecutionData;
+
+        // Extract filled price if available from initial response
+        let filledPrice: number | undefined;
+        if (isFilled && hasExecutionData) {
+          if (orderData.avgPrice) {
+            filledPrice = parseFloat(orderData.avgPrice);
+          } else if (orderData.cumExecValue && orderData.cumExecQty) {
+            // Calculate average price from executed value and quantity
+            const execValue = parseFloat(orderData.cumExecValue);
+            const execQty = parseFloat(orderData.cumExecQty);
+            if (execQty > 0) {
+              filledPrice = execValue / execQty;
+            }
+          }
+        }
+
+        // For Market orders that are filled but we don't have price, query order status
+        if (
+          isMarketOrder &&
+          isFilled &&
+          (!filledPrice || filledPrice <= 0) &&
+          orderData.orderId
+        ) {
+          if (process.env.DEBUG === "true") {
+            console.log(
+              `Market order ${orderData.orderId} is filled but price not in initial response. Querying order status...`
+            );
+          }
+          const orderStatus = await this.getOrderStatus(
+            orderData.orderId,
+            params.symbol
+          );
+          if (orderStatus.filledPrice && orderStatus.filledPrice > 0) {
+            filledPrice = orderStatus.filledPrice;
+            if (process.env.DEBUG === "true") {
+              console.log(
+                `Retrieved filled price from order status: ${filledPrice}`
+              );
+            }
+          }
+        }
+
         return {
           success: true,
-          orderId: result.result?.orderId,
+          orderId: orderData.orderId,
+          filled: isFilled,
+          filledPrice: filledPrice && filledPrice > 0 ? filledPrice : undefined,
           data: {
             ...result.result,
             originalQuantity: params.quantity,
@@ -214,6 +314,8 @@ export class BybitClientSDK {
               ? finalQuantity
               : undefined,
             adjustmentReason: quantityValidation.reason,
+            filledPrice:
+              filledPrice && filledPrice > 0 ? filledPrice : undefined,
           },
         };
       } else {
@@ -353,12 +455,20 @@ export class BybitClientSDK {
             minOrderQty?: string;
             maxOrderQty?: string;
           };
+          priceFilter?: {
+            minPrice?: string;
+            maxPrice?: string;
+            tickSize?: string;
+          };
+          tickSize?: string;
         };
 
         const info: InstrumentInfo = {
           qtyStep: instrument.lotSizeFilter?.qtyStep || instrument.qtyStep,
           minOrderQty: instrument.lotSizeFilter?.minOrderQty,
           maxOrderQty: instrument.lotSizeFilter?.maxOrderQty,
+          priceFilter: instrument.priceFilter,
+          tickSize: instrument.priceFilter?.tickSize || instrument.tickSize,
         };
 
         // Cache the result
@@ -397,6 +507,420 @@ export class BybitClientSDK {
     const decimals = qtyStep.includes(".") ? qtyStep.split(".")[1].length : 0;
 
     return parseFloat(rounded.toFixed(decimals));
+  }
+
+  /**
+   * Get current market price (ticker) for a symbol
+   * @param symbol - Trading symbol
+   * @returns Current market price or null if failed
+   */
+  async getCurrentPrice(symbol: string): Promise<number | null> {
+    try {
+      const result = await this.client.getTickers({
+        category: "linear",
+        symbol: symbol,
+      });
+
+      if (result.retCode === 0 && result.result?.list?.[0]) {
+        const ticker = result.result.list[0] as {
+          lastPrice?: string;
+          markPrice?: string;
+        };
+        const price = parseFloat(ticker.lastPrice || ticker.markPrice || "0");
+        return price > 0 ? price : null;
+      }
+
+      return null;
+    } catch (error) {
+      console.error(`Failed to get current price for ${symbol}:`, error);
+      return null;
+    }
+  }
+
+  /**
+   * Get order status by order ID
+   * @param orderId - Order ID to check
+   * @param symbol - Trading symbol
+   * @returns Order status information
+   */
+  async getOrderStatus(
+    orderId: string,
+    symbol: string
+  ): Promise<{
+    success: boolean;
+    filled: boolean;
+    orderStatus?: string;
+    filledPrice?: number;
+    data?: unknown;
+  }> {
+    try {
+      // Query open orders for the symbol
+      const openOrdersResult = await (
+        this.client as unknown as {
+          getOpenOrders?: (params: {
+            category: string;
+            symbol: string;
+          }) => Promise<{
+            retCode: number;
+            retMsg: string;
+            result?: { list?: unknown[] };
+          }>;
+        }
+      ).getOpenOrders?.({
+        category: "linear",
+        symbol: symbol,
+      });
+
+      if (openOrdersResult && openOrdersResult.retCode === 0) {
+        const orderList =
+          (openOrdersResult.result as { list?: unknown[] })?.list || [];
+
+        // Check if our order is in the open orders list
+        const openOrder = orderList.find(
+          (order: unknown) =>
+            (order as { orderId?: string })?.orderId === orderId
+        );
+
+        if (openOrder) {
+          // Order is still open
+          const order = openOrder as {
+            orderStatus?: string;
+            avgPrice?: string;
+            price?: string;
+            leavesQty?: string;
+            cumExecQty?: string;
+          };
+          const orderStatus = order.orderStatus || "New";
+
+          // Check if order is partially filled (has executed quantity)
+          const isPartiallyFilled =
+            order.cumExecQty &&
+            parseFloat(order.cumExecQty) > 0 &&
+            order.leavesQty &&
+            parseFloat(order.leavesQty) > 0;
+
+          if (process.env.DEBUG === "true") {
+            console.log(
+              `Order ${orderId} is open with status: ${orderStatus}, cumExecQty: ${order.cumExecQty}, leavesQty: ${order.leavesQty}`
+            );
+          }
+
+          return {
+            success: true,
+            filled: false,
+            orderStatus: orderStatus,
+            data: order,
+          };
+        }
+      }
+
+      // Order not found in open orders - try to get order history
+      try {
+        const historyResult = await (
+          this.client as unknown as {
+            getHistoricOrders?: (params: {
+              category: string;
+              symbol: string;
+            }) => Promise<{
+              retCode: number;
+              retMsg: string;
+              result?: { list?: unknown[] };
+            }>;
+          }
+        ).getHistoricOrders?.({
+          category: "linear",
+          symbol: symbol,
+        });
+
+        if (historyResult && historyResult.retCode === 0) {
+          const historyList =
+            (historyResult.result as { list?: unknown[] })?.list || [];
+          const historicOrder = historyList.find(
+            (order: unknown) =>
+              (order as { orderId?: string })?.orderId === orderId
+          );
+
+          if (historicOrder) {
+            const order = historicOrder as {
+              orderStatus?: string;
+              avgPrice?: string;
+              price?: string;
+              cumExecValue?: string;
+              cumExecQty?: string;
+            };
+            const status = order.orderStatus || "";
+            // OrderStatus: Filled, PartiallyFilled, Cancelled, Rejected, New
+            const isFilled =
+              status === "Filled" || status === "PartiallyFilled";
+
+            // Extract filled price - prefer avgPrice (average execution price), fallback to price
+            let filledPrice: number | undefined;
+            if (isFilled) {
+              if (order.avgPrice) {
+                filledPrice = parseFloat(order.avgPrice);
+              } else if (order.price) {
+                filledPrice = parseFloat(order.price);
+              } else if (order.cumExecValue && order.cumExecQty) {
+                // Calculate average price from executed value and quantity
+                const execValue = parseFloat(order.cumExecValue);
+                const execQty = parseFloat(order.cumExecQty);
+                if (execQty > 0) {
+                  filledPrice = execValue / execQty;
+                }
+              }
+            }
+
+            return {
+              success: true,
+              filled: isFilled,
+              orderStatus: status,
+              filledPrice:
+                filledPrice && filledPrice > 0 ? filledPrice : undefined,
+              data: order,
+            };
+          }
+        }
+      } catch (historyError) {
+        // If we can't get history, continue with assumption
+        console.warn(`Could not get order history: ${historyError}`);
+      }
+
+      // If order not found in open orders or history, it could be:
+      // 1. Filled (most likely if it was a Market order or aggressive Limit)
+      // 2. Cancelled
+      // 3. Not yet in history (recently filled/cancelled)
+      // For Limit orders in retry logic, we'll be conservative and assume not filled
+      // This way we'll retry with adjusted price if needed
+      if (process.env.DEBUG === "true") {
+        console.log(
+          `Order ${orderId} not found in open orders or history. Status unknown - assuming not filled for retry logic.`
+        );
+      }
+      return {
+        success: true,
+        filled: false,
+        orderStatus: "Unknown",
+      };
+    } catch (error) {
+      console.error(`Failed to get order status for ${orderId}:`, error);
+      // On error, assume order is not filled so we can retry
+      return {
+        success: false,
+        filled: false,
+      };
+    }
+  }
+
+  /**
+   * Cancel an order by order ID
+   * @param orderId - Order ID to cancel
+   * @param symbol - Trading symbol
+   * @returns Success status
+   */
+  async cancelOrder(
+    orderId: string,
+    symbol: string
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const result = await this.client.cancelOrder({
+        category: "linear",
+        symbol: symbol,
+        orderId: orderId,
+      });
+
+      if (result.retCode === 0) {
+        return { success: true };
+      } else {
+        return {
+          success: false,
+          error: result.retMsg || "Failed to cancel order",
+        };
+      }
+    } catch (error) {
+      const err = error as { retMsg?: string; message?: string };
+      return {
+        success: false,
+        error: err.retMsg || err.message || "Failed to cancel order",
+      };
+    }
+  }
+
+  /**
+   * Place a limit order with retry logic:
+   * 1. Places limit order
+   * 2. Waits for specified delay
+   * 3. Checks if order was filled
+   * 4. If not filled, cancels and places new order with current price + offset
+   * @param params - Order parameters
+   * @returns Order result
+   */
+  async placeLimitOrderWithRetry(
+    params: PlaceOrderParams
+  ): Promise<OrderResult> {
+    if (params.orderType !== "Limit") {
+      return {
+        success: false,
+        error: "placeLimitOrderWithRetry only works with Limit orders",
+      };
+    }
+
+    if (!params.price) {
+      return {
+        success: false,
+        error: "Price is required for limit orders",
+      };
+    }
+
+    const retryConfig = params.limitOrderRetry || {
+      enabled: true,
+      checkDelayMs: 5000,
+      priceOffset: 0.0001, // Default: 0.01% (0.0001)
+    };
+
+    if (!retryConfig.enabled) {
+      // Just place the order normally (without retry logic)
+      return await this._placeOrderInternal(params);
+    }
+
+    const delay = retryConfig.checkDelayMs || 5000;
+    const priceOffset = retryConfig.priceOffset || 0.0001; // Default: 0.01% (0.0001)
+
+    // Step 1: Place initial limit order (without retry logic to avoid recursion)
+    console.log(
+      `Placing limit order: ${params.symbol} ${params.side} ${params.quantity} @ ${params.price}`
+    );
+    const initialResult = await this._placeOrderInternal(params);
+
+    if (!initialResult.success || !initialResult.orderId) {
+      return initialResult;
+    }
+
+    const orderId = initialResult.orderId;
+
+    // Step 2: Wait for delay
+    console.log(`Waiting ${delay}ms before checking order status...`);
+    await new Promise((resolve) => setTimeout(resolve, delay));
+
+    // Step 3: Check if order was filled
+    const orderStatus = await this.getOrderStatus(orderId, params.symbol);
+
+    if (!orderStatus.success) {
+      console.warn(
+        `Failed to get order status for ${orderId}. Proceeding with retry logic.`
+      );
+    } else if (orderStatus.filled) {
+      console.log(
+        `Order ${orderId} was filled${
+          orderStatus.filledPrice ? ` at price ${orderStatus.filledPrice}` : ""
+        }`
+      );
+      return {
+        ...initialResult,
+        filled: true,
+        filledPrice: orderStatus.filledPrice,
+        data: {
+          ...(initialResult.data as Record<string, unknown>),
+          filledPrice: orderStatus.filledPrice,
+          orderStatus: orderStatus.orderStatus,
+        },
+      };
+    }
+
+    // Step 4: Order not filled - cancel and place new order with adjusted price
+    console.log(
+      `Order ${orderId} not filled (status: ${
+        orderStatus.orderStatus || "Unknown"
+      }). Cancelling and retrying with adjusted price...`
+    );
+
+    // Cancel the original order
+    const cancelResult = await this.cancelOrder(orderId, params.symbol);
+    if (!cancelResult.success) {
+      console.warn(`Failed to cancel order ${orderId}: ${cancelResult.error}`);
+      // Continue anyway - might already be cancelled
+    }
+
+    // Get current market price
+    const currentPrice = await this.getCurrentPrice(params.symbol);
+    if (!currentPrice) {
+      return {
+        success: false,
+        error: "Failed to get current market price for retry",
+        data: initialResult,
+      };
+    }
+
+    // Calculate new price: current price + percentage offset
+    // For Buy orders, we want to buy at a slightly higher price (more aggressive)
+    // For Sell orders, we want to sell at a slightly lower price (more aggressive)
+    // priceOffset is a percentage (e.g., 0.0001 = 0.01%, 0.01 = 1%)
+    const offsetAmount = currentPrice * priceOffset;
+    let newPrice: number;
+    if (params.side === "Buy") {
+      newPrice = currentPrice + offsetAmount;
+    } else {
+      newPrice = currentPrice - offsetAmount;
+    }
+
+    // Round price to valid tickSize if available
+    const instrumentInfo = await this.getInstrumentInfo(params.symbol);
+    if (instrumentInfo?.tickSize) {
+      const tickSize = parseFloat(instrumentInfo.tickSize);
+      if (tickSize > 0) {
+        // Round to nearest tick size
+        newPrice = Math.round(newPrice / tickSize) * tickSize;
+        // Preserve precision based on tickSize decimal places
+        const decimals = instrumentInfo.tickSize.includes(".")
+          ? instrumentInfo.tickSize.split(".")[1].length
+          : 0;
+        newPrice = parseFloat(newPrice.toFixed(decimals));
+      }
+    }
+
+    console.log(
+      `Placing new limit order: ${params.symbol} ${params.side} ${
+        params.quantity
+      } @ ${newPrice} (current: ${currentPrice}, offset: ${(
+        priceOffset * 100
+      ).toFixed(4)}% = ${offsetAmount.toFixed(4)}, calculated: ${
+        params.side === "Buy"
+          ? currentPrice + offsetAmount
+          : currentPrice - offsetAmount
+      })`
+    );
+
+    // Place new order with adjusted price (without retry logic to avoid infinite loop)
+    const retryParams: PlaceOrderParams = {
+      symbol: params.symbol,
+      side: params.side,
+      orderType: params.orderType,
+      quantity: params.quantity,
+      price: newPrice,
+      stopLoss: params.stopLoss,
+      takeProfit: params.takeProfit,
+      limitOrderRetry: { enabled: false }, // Disable retry for the retry order
+    };
+
+    const retryResult = await this._placeOrderInternal(retryParams);
+
+    return {
+      success: retryResult.success,
+      orderId: retryResult.orderId,
+      error: retryResult.error,
+      retried: true,
+      filled: retryResult.filled,
+      filledPrice: retryResult.filledPrice,
+      data: {
+        ...(retryResult.data as Record<string, unknown>),
+        originalOrderId: orderId,
+        originalPrice: params.price,
+        newPrice: newPrice,
+        currentPrice: currentPrice,
+        priceOffsetPercent: priceOffset,
+        priceOffsetAmount: offsetAmount,
+        filledPrice: retryResult.filledPrice,
+      },
+    };
   }
 
   /**

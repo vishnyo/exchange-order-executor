@@ -142,6 +142,34 @@ export function getSwaggerDefinition() {
               description:
                 "TradingView format: amount type (optional, ignored)",
             },
+            limit_order_retry: {
+              type: "object",
+              description:
+                "Limit order retry configuration (only applies to Limit orders). If order is not filled after delay, it will be cancelled and replaced with a new order at current market price + percentage offset.",
+              properties: {
+                enabled: {
+                  type: "boolean",
+                  description:
+                    "Enable limit order retry logic (default: true for Limit orders)",
+                  example: true,
+                  default: true,
+                },
+                check_delay_ms: {
+                  type: "number",
+                  description:
+                    "Delay in milliseconds before checking if order was filled (default: 5000ms)",
+                  example: 5000,
+                  default: 5000,
+                },
+                price_offset: {
+                  type: "number",
+                  description:
+                    "Price offset as percentage (e.g., 0.0001 = 0.01%, 0.01 = 1%) to add when retrying. For Buy orders: current_price + (current_price * offset). For Sell orders: current_price - (current_price * offset). Default: 0.0001 (0.01%)",
+                  example: 0.0001,
+                  default: 0.0001,
+                },
+              },
+            },
           },
           required: ["symbol"],
         },
@@ -245,6 +273,34 @@ export function getSwaggerDefinition() {
               example: 51000,
               description: "Take profit price (optional)",
             },
+            limit_order_retry: {
+              type: "object",
+              description:
+                "Limit order retry configuration (only applies to Limit orders). If order is not filled after delay, it will be cancelled and replaced with a new order at current market price + percentage offset.",
+              properties: {
+                enabled: {
+                  type: "boolean",
+                  description:
+                    "Enable limit order retry logic (default: true for Limit orders)",
+                  example: true,
+                  default: true,
+                },
+                check_delay_ms: {
+                  type: "number",
+                  description:
+                    "Delay in milliseconds before checking if order was filled (default: 5000ms)",
+                  example: 5000,
+                  default: 5000,
+                },
+                price_offset: {
+                  type: "number",
+                  description:
+                    "Price offset as percentage (e.g., 0.0001 = 0.01%, 0.01 = 1%) to add when retrying. For Buy orders: current_price + (current_price * offset). For Sell orders: current_price - (current_price * offset). Default: 0.0001 (0.01%)",
+                  example: 0.0001,
+                  default: 0.0001,
+                },
+              },
+            },
           },
         },
         TradeSellRequest: {
@@ -283,6 +339,34 @@ export function getSwaggerDefinition() {
               type: "number",
               example: 49000,
               description: "Take profit price (optional)",
+            },
+            limit_order_retry: {
+              type: "object",
+              description:
+                "Limit order retry configuration (only applies to Limit orders). If order is not filled after delay, it will be cancelled and replaced with a new order at current market price + percentage offset.",
+              properties: {
+                enabled: {
+                  type: "boolean",
+                  description:
+                    "Enable limit order retry logic (default: true for Limit orders)",
+                  example: true,
+                  default: true,
+                },
+                check_delay_ms: {
+                  type: "number",
+                  description:
+                    "Delay in milliseconds before checking if order was filled (default: 5000ms)",
+                  example: 5000,
+                  default: 5000,
+                },
+                price_offset: {
+                  type: "number",
+                  description:
+                    "Price offset as percentage (e.g., 0.0001 = 0.01%, 0.01 = 1%) to add when retrying. For Buy orders: current_price + (current_price * offset). For Sell orders: current_price - (current_price * offset). Default: 0.0001 (0.01%)",
+                  example: 0.0001,
+                  default: 0.0001,
+                },
+              },
             },
           },
         },

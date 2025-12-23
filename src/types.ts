@@ -13,6 +13,12 @@ export interface PlaceOrderParams {
   price?: number;
   stopLoss?: number;
   takeProfit?: number;
+  // Limit order retry options
+  limitOrderRetry?: {
+    enabled: boolean;
+    checkDelayMs?: number; // Delay before checking order status (default: 5000ms)
+    priceOffset?: number; // Price offset as percentage (e.g., 0.0001 = 0.01%, 0.01 = 1%) to add when retrying (default: 0.0001 = 0.01%)
+  };
 }
 
 export interface BybitResponse<T = unknown> {
@@ -27,6 +33,9 @@ export interface OrderResult {
   orderId?: string;
   error?: string;
   data?: unknown;
+  filled?: boolean; // Whether the order was filled
+  retried?: boolean; // Whether the order was retried with new price
+  filledPrice?: number; // The actual price at which the order was filled
 }
 
 export interface Position {
@@ -74,6 +83,12 @@ export interface WebhookPayload {
   max_lag?: string;
   strategy_id?: string;
   amount_type?: string;
+  // Limit order retry options (snake_case for webhook compatibility)
+  limit_order_retry?: {
+    enabled?: boolean;
+    check_delay_ms?: number;
+    price_offset?: number;
+  };
 }
 
 // Verify Bybit Response Types
