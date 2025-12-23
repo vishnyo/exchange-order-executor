@@ -1,0 +1,47 @@
+{
+  "name": "tradingview-bybit-bot",
+  "version": "1.0.0",
+  "description": "TradingView webhook bot that executes trades on Bybit",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "start:demo": "NODE_ENV=demo node dist/index.js",
+    "start:prod": "NODE_ENV=production node dist/index.js",
+    "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
+    "dev:demo": "NODE_ENV=demo ts-node-dev --respawn --transpile-only src/index.ts",
+    "dev:prod": "ts-node-dev --respawn --transpile-only src/index.ts",
+    "watch": "tsc --watch",
+    "clean": "rm -rf dist",
+    "clean:all": "rm -rf dist node_modules package-lock.json"
+  },
+  "keywords": [
+    "tradingview",
+    "bybit",
+    "webhook",
+    "trading",
+    "bot"
+  ],
+  "author": "",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "dotenv": "^16.3.1",
+    "axios": "^1.6.2",
+    "bybit-api": "^4.4.4",
+    "swagger-ui-express": "^5.0.0",
+    "swagger-jsdoc": "^6.2.8"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.10.5",
+    "@types/swagger-ui-express": "^4.1.6",
+    "@types/swagger-jsdoc": "^6.0.4",
+    "typescript": "^5.3.3",
+    "ts-node-dev": "^2.0.0"
+  }
+}
