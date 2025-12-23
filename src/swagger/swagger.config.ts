@@ -1,5 +1,4 @@
 import swaggerJsdoc from "swagger-jsdoc";
-import { SwaggerDefinition } from "swagger-jsdoc";
 
 // Function to get swagger definition with current environment
 export function getSwaggerDefinition() {
@@ -10,7 +9,7 @@ export function getSwaggerDefinition() {
   const environmentDescription =
     environment === "DEMO_TRADING" ? "Bybit Demo Trading" : "Bybit Mainnet";
 
-  const swaggerDefinition: SwaggerDefinition = {
+  const swaggerDefinition = {
     openapi: "3.0.0",
     info: {
       title: "TradingView-Bybit Bot API",

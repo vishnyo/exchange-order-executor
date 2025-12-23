@@ -91,137 +91,6 @@ app.get("/health", (req: Request, res: Response) => {
 
 /**
  * @swagger
- * /test/bybit:
- *   get:
- *     summary: Test Bybit API connection
- *     tags: [Health]
- *     description: Verifies that API keys are correctly configured and can access Bybit API
- *     responses:
- *       200:
- *         description: Bybit API connection successful
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: true
- *                 message:
- *                   type: string
- *                   example: "Bybit API connection successful"
- *                 mode:
- *                   type: string
- *                   example: "DEMO_TRADING" or "PRODUCTION"
- *                 demoTrading:
- *                   type: boolean
- *                 balance:
- *                   type: object
- *       401:
- *         description: API credentials invalid or missing
- *       500:
- *         description: Failed to connect to Bybit API
- */
-app.get("/test/bybit", async (req: Request, res: Response) => {
-  try {
-    // First test: Public endpoint (no auth required)
-    console.log("Testing public endpoint (server time)...");
-    const serverTime = await bybitClient.getServerTime();
-
-    if (serverTime.retCode !== 0) {
-      return res.status(500).json({
-        success: false,
-        message: "Failed to connect to Bybit API",
-        error: serverTime.retMsg || "Unknown error",
-        retCode: serverTime.retCode,
-        test: "Public endpoint test failed",
-      });
-    }
-
-    // Second test: Check if API keys are configured
-    if (!apiKey || !apiSecret) {
-      return res.status(401).json({
-        success: false,
-        message: "Bybit API credentials not configured",
-        error: `Please set BYBIT_API_KEY and BYBIT_API_SECRET in your ${ENV_FILE} file`,
-        currentMode: isDemoTrading ? "demo" : "production",
-        envFile: ENV_FILE,
-        publicEndpointTest: {
-          success: true,
-          serverTime: serverTime.result,
-        },
-      });
-    }
-
-    // Third test: Authenticated endpoint
-    console.log("Testing authenticated endpoint (account balance)...");
-    const balance = await bybitClient.getAccountBalance();
-
-    if (balance.retCode === 0) {
-      return res.json({
-        success: true,
-        message: "Bybit API connection successful",
-        mode: bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION",
-        demoTrading: bybitClient.isDemoTrading(),
-        tests: {
-          publicEndpoint: {
-            success: true,
-            serverTime: serverTime.result,
-            message: "✓ Connection to Bybit API is working",
-          },
-          authenticatedEndpoint: {
-            success: true,
-            balance: balance.result,
-            message: "✓ Authentication successful",
-          },
-        },
-        retCode: balance.retCode,
-        retMsg: balance.retMsg,
-      });
-    } else {
-      return res.status(401).json({
-        success: false,
-        message: "Bybit API authentication failed",
-        error: balance.retMsg || "Unknown error",
-        retCode: balance.retCode,
-        tests: {
-          publicEndpoint: {
-            success: true,
-            serverTime: serverTime.result,
-            message: "✓ Public endpoint works - connection is OK",
-          },
-          authenticatedEndpoint: {
-            success: false,
-            error: balance.retMsg,
-            retCode: balance.retCode,
-            message: "✗ Authentication failed",
-          },
-        },
-        details: balance,
-        troubleshooting: {
-          checkApiKeys: "Verify your API keys are correct in .env file",
-          checkPermissions: "Ensure API key has Read-Write permissions",
-          checkMode: `Currently using ${
-            bybitClient.isDemoTrading() ? "demo trading" : "production"
-          } - ensure keys match`,
-          checkIP:
-            "If IP restriction is enabled, ensure your IP is whitelisted",
-          note: "Public endpoint test passed, so connection is working. Issue is with authentication.",
-        },
-      });
-    }
-  } catch (error) {
-    const err = error as { message?: string; response?: { data?: unknown } };
-    return res.status(500).json({
-      success: false,
-      message: "Failed to connect to Bybit API",
-      error: err.message || "Unknown error",
-    });
-  }
-});
-
-/**
- * @swagger
  * /verify/bybit:
  *   get:
  *     summary: Verify Bybit API connection
@@ -285,7 +154,10 @@ app.get("/verify/bybit", async (req: Request, res: Response) => {
         authenticated: true,
         mode: bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION",
         demoTrading: bybitClient.isDemoTrading(),
-        serverTime: serverTime.result as { timeSecond: string; timeNano: string },
+        serverTime: serverTime.result as {
+          timeSecond: string;
+          timeNano: string;
+        },
         balance: balance.result as { list: Array<Record<string, unknown>> },
       };
       return res.json(response);
