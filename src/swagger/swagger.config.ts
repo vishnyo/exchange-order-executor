@@ -23,7 +23,10 @@ export function getSwaggerDefinition() {
     },
     servers: [
       {
-        url: `http://localhost:${process.env.PORT || 5000}`,
+        url:
+          process.env.SWAGGER_SERVER_URL ||
+          process.env.SERVER_URL ||
+          `http://localhost:${process.env.PORT || 5000}`,
         description: `${environment} Server - ${
           environment === "DEMO_TRADING"
             ? "Demo Trading Mode"
