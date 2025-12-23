@@ -12,20 +12,14 @@ import { setupSwagger } from "./swagger";
 import { resolve } from "path";
 
 // Determine which .env file to load
-// Priority: NODE_ENV > command line arg > default to production
+// Demo mode: .env.demo
+// Production (default): .env
 const ENV_FILE =
-  process.env.NODE_ENV === "demo"
+  process.env.NODE_ENV === "demo" || process.argv.includes("--demo")
     ? ".env.demo"
-    : process.argv.includes("--demo")
-    ? ".env.demo"
-    : ".env.production";
+    : ".env";
 
 // Load environment variables
-// First load .env if it exists (for backward compatibility, provides defaults)
-const defaultEnvPath = resolve(process.cwd(), ".env");
-dotenv.config({ path: defaultEnvPath, override: false });
-
-// Then load the specific environment file (this will override .env values)
 const envPath = resolve(process.cwd(), ENV_FILE);
 const envLoaded = dotenv.config({ path: envPath, override: true });
 
@@ -33,7 +27,6 @@ if (envLoaded.error) {
   console.warn(
     `Warning: Could not load ${ENV_FILE}: ${envLoaded.error.message}`
   );
-  console.warn(`Falling back to .env file if it exists`);
 } else {
   console.log(`✓ Loaded environment from: ${ENV_FILE}`);
   // Log which environment is active

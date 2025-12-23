@@ -21,54 +21,60 @@ A Node.js/TypeScript webhook bot that receives trading signals from TradingView 
 ## Setup
 
 1. **Clone and install dependencies:**
+
    ```bash
    npm install
    ```
 
 2. **Configure environment variables:**
-   
-   **Option 1: Separate files for different environments (recommended)**
+
    ```bash
-   # For demo trading (recommended for testing - uses your main account)
+   # For production (default)
+   cp env.example .env
+   # Edit .env and add your mainnet API credentials
+   # Set BYBIT_DEMO_TRADING=false (or omit it)
+
+   # For demo trading (optional - for testing)
    cp env.demo.example .env.demo
    # Edit .env.demo and add your demo trading API credentials
    # Set BYBIT_DEMO_TRADING=true
-   
-   # For production
-   cp env.production.example .env.production
-   # Edit .env.production and add your mainnet API credentials
-   # Set BYBIT_DEMO_TRADING=false (or omit it)
    ```
-   
+
    **Note on Demo Trading:**
+
    - **Demo Trading**: Integrated within your main Bybit account, easier to set up
    - Safe for testing without risking real funds
    - API keys are generated from Demo Trading mode in your main account
-   
+
    The bot will automatically load:
-   - `.env.demo` when `NODE_ENV=demo`
-   - `.env.production` when `NODE_ENV=production` (default)
+
+   - `.env` for production (default)
+   - `.env.demo` when `NODE_ENV=demo` or using `--demo` flag
 
 3. **Build the project:**
+
    ```bash
    npm run build
    ```
 
 4. **Run the bot:**
-   
+
    **For production (default):**
+
    ```bash
    npm run dev          # Development mode with production (default)
    npm start            # Production mode with production (default)
    ```
-   
+
    **For demo trading:**
+
    ```bash
    npm run dev:demo     # Development mode with demo trading
    npm run start:demo   # Production mode with demo trading
    ```
-   
+
    Or set `NODE_ENV=demo`:
+
    ```bash
    NODE_ENV=demo npm start
    ```
@@ -80,6 +86,7 @@ A Node.js/TypeScript webhook bot that receives trading signals from TradingView 
 3. Use the following JSON format in the webhook message:
 
 ### Buy Order (Market)
+
 ```json
 {
   "action": "buy",
@@ -90,6 +97,7 @@ A Node.js/TypeScript webhook bot that receives trading signals from TradingView 
 ```
 
 ### Buy Order (Limit)
+
 ```json
 {
   "action": "buy",
@@ -103,6 +111,7 @@ A Node.js/TypeScript webhook bot that receives trading signals from TradingView 
 ```
 
 ### Sell Order
+
 ```json
 {
   "action": "sell",
@@ -113,6 +122,7 @@ A Node.js/TypeScript webhook bot that receives trading signals from TradingView 
 ```
 
 ### Close Position
+
 ```json
 {
   "action": "close",
@@ -133,15 +143,19 @@ A Node.js/TypeScript webhook bot that receives trading signals from TradingView 
 ## API Endpoints
 
 ### Health Check
+
 ```
 GET /health
 ```
+
 Returns server status and configuration.
 
 ### Webhook
+
 ```
 POST /webhook
 ```
+
 Receives TradingView webhooks and executes trades.
 
 ## Security
@@ -155,6 +169,7 @@ Receives TradingView webhooks and executes trades.
 The bot supports two modes:
 
 1. **Production** (default): Uses `https://api.bybit.com`
+
    - Set `BYBIT_DEMO_TRADING=false` (or omit it)
    - Uses your mainnet API keys
 
@@ -177,6 +192,7 @@ npm run dev
 ## Important Notes
 
 ⚠️ **Risk Warning**: Trading cryptocurrencies involves substantial risk. This bot executes trades automatically based on webhook signals. Always:
+
 - Test thoroughly with demo trading first
 - Start with small position sizes
 - Monitor your bot closely
@@ -186,4 +202,3 @@ npm run dev
 ## License
 
 MIT
-

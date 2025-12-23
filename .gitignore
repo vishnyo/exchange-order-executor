@@ -6,7 +6,6 @@ yarn.lock
 # Environment variables
 .env
 .env.demo
-.env.production
 
 # Build output
 dist/
