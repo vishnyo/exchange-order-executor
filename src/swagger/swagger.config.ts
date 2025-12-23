@@ -23,10 +23,24 @@ export function getSwaggerDefinition() {
     },
     servers: [
       {
-        url:
-          process.env.SWAGGER_SERVER_URL ||
-          process.env.SERVER_URL ||
-          `http://localhost:${process.env.PORT || 5000}`,
+        url: (() => {
+          const serverUrl =
+            process.env.SWAGGER_SERVER_URL ||
+            process.env.SERVER_URL ||
+            `http://localhost:${process.env.PORT || 5000}`;
+
+          // Debug logging
+          if (process.env.DEBUG === "true") {
+            console.log("Swagger Server URL Configuration:", {
+              SWAGGER_SERVER_URL: process.env.SWAGGER_SERVER_URL,
+              SERVER_URL: process.env.SERVER_URL,
+              PORT: process.env.PORT,
+              finalUrl: serverUrl,
+            });
+          }
+
+          return serverUrl;
+        })(),
         description: `${environment} Server - ${
           environment === "DEMO_TRADING"
             ? "Demo Trading Mode"

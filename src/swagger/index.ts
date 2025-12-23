@@ -35,7 +35,12 @@ export function setupSwagger(app: Express): void {
     },
   }));
 
+  const serverUrl = process.env.SWAGGER_SERVER_URL || 
+                    process.env.SERVER_URL || 
+                    `http://localhost:${process.env.PORT || 5000}`;
+  
   console.log(`Swagger UI available at http://localhost:${process.env.PORT || 5000}/api-docs`);
   console.log(`Environment: ${environment}`);
+  console.log(`Swagger Server URL: ${serverUrl}`);
 }
 
