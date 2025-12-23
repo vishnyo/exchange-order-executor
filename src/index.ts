@@ -59,6 +59,74 @@ const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
 const PORT = parseInt(process.env.PORT || "5000", 10);
 const DEBUG = process.env.DEBUG === "true";
 
+// Request queue per symbol to prevent concurrent processing
+// This ensures only one webhook for a symbol is processed at a time
+interface QueuedRequest {
+  resolve: (value: unknown) => void;
+  reject: (error: unknown) => void;
+  handler: () => Promise<unknown>;
+}
+
+const symbolQueues: Map<string, QueuedRequest[]> = new Map();
+const symbolLocks: Map<string, boolean> = new Map();
+
+/**
+ * Process webhook requests for a symbol sequentially to prevent race conditions
+ * @param symbol - Trading symbol
+ * @param handler - Async function to execute
+ * @returns Promise that resolves when the handler completes
+ */
+async function processSymbolRequest<T>(
+  symbol: string,
+  handler: () => Promise<T>
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const queue = symbolQueues.get(symbol) || [];
+    symbolQueues.set(symbol, queue);
+
+    const queuedRequest: QueuedRequest = {
+      resolve: resolve as (value: unknown) => void,
+      reject,
+      handler: handler as () => Promise<unknown>,
+    };
+
+    queue.push(queuedRequest);
+    processNextInQueue(symbol);
+  });
+}
+
+/**
+ * Process the next request in the queue for a symbol
+ * @param symbol - Trading symbol
+ */
+async function processNextInQueue(symbol: string): Promise<void> {
+  // If already processing, wait
+  if (symbolLocks.get(symbol)) {
+    return;
+  }
+
+  const queue = symbolQueues.get(symbol);
+  if (!queue || queue.length === 0) {
+    return;
+  }
+
+  // Lock this symbol
+  symbolLocks.set(symbol, true);
+  const request = queue.shift()!;
+
+  try {
+    const result = await request.handler();
+    request.resolve(result);
+  } catch (error) {
+    request.reject(error);
+  } finally {
+    // Unlock and process next
+    symbolLocks.set(symbol, false);
+    // Process next request in queue
+    setImmediate(() => processNextInQueue(symbol));
+  }
+}
+
 /**
  * @swagger
  * /health:
@@ -648,6 +716,43 @@ app.post("/webhook", async (req: Request, res: Response) => {
     if (symbol.endsWith(".P")) {
       symbol = symbol.replace(/\.P$/, "");
     }
+
+    // Process webhook requests for the same symbol sequentially to prevent race conditions
+    // This ensures that if two sell events arrive together, they are processed one at a time
+    const result = await processSymbolRequest(symbol, async () => {
+      return await processWebhookRequest(data, action, symbol);
+    });
+
+    // Send response
+    if (result && typeof result === "object" && "status" in result) {
+      const response = result as { status: number; body: unknown };
+      return res.status(response.status).json(response.body);
+    }
+
+    return res.status(500).json({
+      status: "error",
+      message: "Unexpected response format",
+    });
+  } catch (error) {
+    const err = error as { message?: string };
+    console.error("Error processing webhook:", err);
+    return res.status(500).json({
+      status: "error",
+      message: err.message || "Internal server error",
+    });
+  }
+});
+
+/**
+ * Process the actual webhook request logic
+ * This is separated so it can be queued per symbol
+ */
+async function processWebhookRequest(
+  data: WebhookPayload,
+  action: string,
+  symbol: string
+): Promise<{ status: number; body: unknown }> {
+  try {
     // Support both 'quantity' and 'qty' (TradingView uses 'qty' as string)
     const quantity =
       data.quantity !== undefined
@@ -674,13 +779,16 @@ app.post("/webhook", async (req: Request, res: Response) => {
       console.error(
         `Missing required fields: action=${action}, symbol=${symbol}`
       );
-      return res.status(400).json({
-        error: "Missing required fields",
-        required:
-          action === "close"
-            ? ["action", "symbol"]
-            : ["action", "symbol", "quantity"],
-      });
+      return {
+        status: 400,
+        body: {
+          error: "Missing required fields",
+          required:
+            action === "close"
+              ? ["action", "symbol"]
+              : ["action", "symbol", "quantity"],
+        },
+      };
     }
 
     // Execute trade based on action
@@ -690,17 +798,23 @@ app.post("/webhook", async (req: Request, res: Response) => {
       // Quantity is required for buy/sell actions
       if (quantity === undefined) {
         console.error(`Missing required field: quantity for action=${action}`);
-        return res.status(400).json({
-          error: "Missing required field: quantity",
-          required: ["action", "symbol", "quantity"],
-        });
+        return {
+          status: 400,
+          body: {
+            error: "Missing required field: quantity",
+            required: ["action", "symbol", "quantity"],
+          },
+        };
       }
       // Validate price for Limit orders
       if (orderType === "Limit" && price === undefined) {
-        return res.status(400).json({
-          error: "price is required for Limit orders",
-          required: ["action", "symbol", "quantity", "price"],
-        });
+        return {
+          status: 400,
+          body: {
+            error: "price is required for Limit orders",
+            required: ["action", "symbol", "quantity", "price"],
+          },
+        };
       }
       // Map limit_order_retry from snake_case to camelCase if provided
       const limitOrderRetry = data.limit_order_retry
@@ -728,17 +842,23 @@ app.post("/webhook", async (req: Request, res: Response) => {
       // Quantity is required for buy/sell actions
       if (quantity === undefined) {
         console.error(`Missing required field: quantity for action=${action}`);
-        return res.status(400).json({
-          error: "Missing required field: quantity",
-          required: ["action", "symbol", "quantity"],
-        });
+        return {
+          status: 400,
+          body: {
+            error: "Missing required field: quantity",
+            required: ["action", "symbol", "quantity"],
+          },
+        };
       }
       // Validate price for Limit orders
       if (orderType === "Limit" && price === undefined) {
-        return res.status(400).json({
-          error: "price is required for Limit orders",
-          required: ["action", "symbol", "quantity", "price"],
-        });
+        return {
+          status: 400,
+          body: {
+            error: "price is required for Limit orders",
+            required: ["action", "symbol", "quantity", "price"],
+          },
+        };
       }
       // Map limit_order_retry from snake_case to camelCase if provided
       const limitOrderRetry = data.limit_order_retry
@@ -766,9 +886,12 @@ app.post("/webhook", async (req: Request, res: Response) => {
       result = await bybitClient.closePosition(symbol);
     } else {
       console.error(`Invalid action: ${action}`);
-      return res.status(400).json({
-        error: `Invalid action: ${action}. Must be buy, sell, or close`,
-      });
+      return {
+        status: 400,
+        body: {
+          error: `Invalid action: ${action}. Must be buy, sell, or close`,
+        },
+      };
     }
 
     if (result.success) {
@@ -778,28 +901,37 @@ app.post("/webhook", async (req: Request, res: Response) => {
           JSON.stringify(result, null, 2)
         );
       }
-      return res.json({
-        status: "success",
-        message: `${action} order executed`,
-        result,
-      });
+      return {
+        status: 200,
+        body: {
+          status: "success",
+          message: `${action} order executed`,
+          result,
+        },
+      };
     } else {
       console.error("Trade execution failed:", result);
-      return res.status(500).json({
-        status: "error",
-        message: "Trade execution failed",
-        result,
-      });
+      return {
+        status: 500,
+        body: {
+          status: "error",
+          message: "Trade execution failed",
+          result,
+        },
+      };
     }
   } catch (error) {
     const err = error as { message?: string };
     console.error("Error processing webhook:", err);
-    return res.status(500).json({
-      status: "error",
-      message: err.message || "Internal server error",
-    });
+    return {
+      status: 500,
+      body: {
+        status: "error",
+        message: err.message || "Internal server error",
+      },
+    };
   }
-});
+}
 
 // Start server
 app.listen(PORT, () => {

@@ -746,13 +746,13 @@ export class BybitClientSDK {
   }
 
   /**
-   * Place a limit order with retry logic:
-   * 1. Places limit order
-   * 2. Waits for specified delay
-   * 3. Checks if order was filled
-   * 4. If not filled, cancels and places new order with current price + offset
+   * Place a limit order with retry logic (runs retry in background):
+   * 1. Places limit order and returns immediately
+   * 2. In background: Waits for specified delay
+   * 3. In background: Checks if order was filled
+   * 4. In background: If not filled, cancels and places new order with current price + offset
    * @param params - Order parameters
-   * @returns Order result
+   * @returns Order result (returns immediately after placing initial order)
    */
   async placeLimitOrderWithRetry(
     params: PlaceOrderParams
@@ -797,8 +797,49 @@ export class BybitClientSDK {
 
     const orderId = initialResult.orderId;
 
+    // Run retry logic in background (fire and forget)
+    // This allows the webhook to return immediately without blocking other requests
+    // The retry will happen asynchronously after the delay
+    this.handleLimitOrderRetry(orderId, params, delay, priceOffset).catch(
+      (error) => {
+        console.error(
+          `Error in background retry logic for order ${orderId}:`,
+          error
+        );
+      }
+    );
+
+    // Return immediately with initial order result
+    // The retry logic will run in the background
+    return {
+      ...initialResult,
+      data: {
+        ...(initialResult.data as Record<string, unknown>),
+        retryInProgress: true,
+        retryDelayMs: delay,
+        note: "Retry logic is running in background. Check order status separately if needed.",
+      },
+    };
+  }
+
+  /**
+   * Handle limit order retry logic in background
+   * This runs asynchronously so it doesn't block other webhook requests
+   * @param orderId - Initial order ID
+   * @param params - Original order parameters
+   * @param delay - Delay before checking order status
+   * @param priceOffset - Price offset percentage
+   */
+  private async handleLimitOrderRetry(
+    orderId: string,
+    params: PlaceOrderParams,
+    delay: number,
+    priceOffset: number
+  ): Promise<void> {
     // Step 2: Wait for delay
-    console.log(`Waiting ${delay}ms before checking order status...`);
+    console.log(
+      `[Background] Waiting ${delay}ms before checking order status for ${orderId}...`
+    );
     await new Promise((resolve) => setTimeout(resolve, delay));
 
     // Step 3: Check if order was filled
@@ -806,29 +847,20 @@ export class BybitClientSDK {
 
     if (!orderStatus.success) {
       console.warn(
-        `Failed to get order status for ${orderId}. Proceeding with retry logic.`
+        `[Background] Failed to get order status for ${orderId}. Proceeding with retry logic.`
       );
     } else if (orderStatus.filled) {
       console.log(
-        `Order ${orderId} was filled${
+        `[Background] Order ${orderId} was filled${
           orderStatus.filledPrice ? ` at price ${orderStatus.filledPrice}` : ""
         }`
       );
-      return {
-        ...initialResult,
-        filled: true,
-        filledPrice: orderStatus.filledPrice,
-        data: {
-          ...(initialResult.data as Record<string, unknown>),
-          filledPrice: orderStatus.filledPrice,
-          orderStatus: orderStatus.orderStatus,
-        },
-      };
+      return; // Order filled, no retry needed
     }
 
     // Step 4: Order not filled - cancel and place new order with adjusted price
     console.log(
-      `Order ${orderId} not filled (status: ${
+      `[Background] Order ${orderId} not filled (status: ${
         orderStatus.orderStatus || "Unknown"
       }). Cancelling and retrying with adjusted price...`
     );
@@ -836,18 +868,19 @@ export class BybitClientSDK {
     // Cancel the original order
     const cancelResult = await this.cancelOrder(orderId, params.symbol);
     if (!cancelResult.success) {
-      console.warn(`Failed to cancel order ${orderId}: ${cancelResult.error}`);
+      console.warn(
+        `[Background] Failed to cancel order ${orderId}: ${cancelResult.error}`
+      );
       // Continue anyway - might already be cancelled
     }
 
     // Get current market price
     const currentPrice = await this.getCurrentPrice(params.symbol);
     if (!currentPrice) {
-      return {
-        success: false,
-        error: "Failed to get current market price for retry",
-        data: initialResult,
-      };
+      console.error(
+        `[Background] Failed to get current market price for retry of order ${orderId}`
+      );
+      return;
     }
 
     // Calculate new price: current price + percentage offset
@@ -878,15 +911,11 @@ export class BybitClientSDK {
     }
 
     console.log(
-      `Placing new limit order: ${params.symbol} ${params.side} ${
+      `[Background] Placing new limit order: ${params.symbol} ${params.side} ${
         params.quantity
-      } @ ${newPrice} (current: ${currentPrice}, offset: ${(
+      } @ ${newPrice.toFixed(2)} (current: ${currentPrice}, offset: ${(
         priceOffset * 100
-      ).toFixed(4)}% = ${offsetAmount.toFixed(4)}, calculated: ${
-        params.side === "Buy"
-          ? currentPrice + offsetAmount
-          : currentPrice - offsetAmount
-      })`
+      ).toFixed(4)}% = ${offsetAmount.toFixed(4)})`
     );
 
     // Place new order with adjusted price (without retry logic to avoid infinite loop)
@@ -903,24 +932,15 @@ export class BybitClientSDK {
 
     const retryResult = await this._placeOrderInternal(retryParams);
 
-    return {
-      success: retryResult.success,
-      orderId: retryResult.orderId,
-      error: retryResult.error,
-      retried: true,
-      filled: retryResult.filled,
-      filledPrice: retryResult.filledPrice,
-      data: {
-        ...(retryResult.data as Record<string, unknown>),
-        originalOrderId: orderId,
-        originalPrice: params.price,
-        newPrice: newPrice,
-        currentPrice: currentPrice,
-        priceOffsetPercent: priceOffset,
-        priceOffsetAmount: offsetAmount,
-        filledPrice: retryResult.filledPrice,
-      },
-    };
+    if (retryResult.success) {
+      console.log(
+        `[Background] Retry order placed successfully: ${retryResult.orderId} for original order ${orderId}`
+      );
+    } else {
+      console.error(
+        `[Background] Failed to place retry order for ${orderId}: ${retryResult.error}`
+      );
+    }
   }
 
   /**
