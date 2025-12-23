@@ -618,8 +618,6 @@ app.post("/trade/close", async (req: Request, res: Response) => {
  *                 symbol: "BTCUSDT"
  *                 qty: "0.001"
  *                 price: "50000"
- *                 trigger_time: "2024-01-01T00:00:00Z"
- *                 strategy_id: "cc5b9148-0321-4200-8df7-99f48d95b390"
  *             tradingViewFormatWithRetry:
  *               summary: TradingView format with limit order retry
  *               value:
@@ -707,8 +705,8 @@ app.post("/webhook", async (req: Request, res: Response) => {
     }
 
     // Support both formats: standard format and TradingView format
-    // TradingView format: {side: "buy"/"sell", qty: "0.001", symbol: "BTCUSDT.P", price: "50000"}
-    // Standard format: {action: "buy", quantity: 0.001, symbol: "BTCUSDT", price: 50000}
+    // TradingView format: {side: "buy"/"sell", qty: "0.001", symbol: "BTCUSDT.P", price: "50000", limit_order_retry: {...}}
+    // Standard format: {action: "buy", quantity: 0.001, symbol: "BTCUSDT", price: 50000, limit_order_retry: {...}}
     const action = (data.action || data.side || "").toLowerCase();
     // Normalize symbol: TradingView sends "ETHUSDT.P" for perpetual, Bybit expects "ETHUSDT"
     let symbol = (data.symbol || "").toUpperCase();

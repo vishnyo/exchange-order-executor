@@ -123,25 +123,6 @@ export function getSwaggerDefinition() {
               description: "Take profit price (optional)",
               example: 51000,
             },
-            trigger_time: {
-              type: "string",
-              description:
-                "TradingView format: trigger time (optional, ignored)",
-            },
-            strategy_id: {
-              type: "string",
-              description:
-                "TradingView format: strategy ID (optional, ignored)",
-            },
-            max_lag: {
-              type: "string",
-              description: "TradingView format: max lag (optional, ignored)",
-            },
-            amount_type: {
-              type: "string",
-              description:
-                "TradingView format: amount type (optional, ignored)",
-            },
             limit_order_retry: {
               type: "object",
               description:

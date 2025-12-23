@@ -79,10 +79,6 @@ export interface WebhookPayload {
   // TradingView format support
   side?: string; // "buy" or "sell" (TradingView format)
   qty?: string | number; // TradingView format for quantity
-  trigger_time?: string;
-  max_lag?: string;
-  strategy_id?: string;
-  amount_type?: string;
   // Limit order retry options (snake_case for webhook compatibility)
   limit_order_retry?: {
     enabled?: boolean;
