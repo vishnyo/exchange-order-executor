@@ -71,7 +71,15 @@ export function getSwaggerDefinition() {
             action: {
               type: "string",
               enum: ["buy", "sell", "close"],
-              description: "Trading action to execute",
+              description:
+                "Trading action to execute (or use 'side' for TradingView format)",
+              example: "buy",
+            },
+            side: {
+              type: "string",
+              enum: ["buy", "sell"],
+              description:
+                "TradingView format: side of the order (maps to 'action')",
               example: "buy",
             },
             symbol: {
@@ -81,19 +89,28 @@ export function getSwaggerDefinition() {
             },
             quantity: {
               type: "number",
-              description: "Order quantity (required for buy/sell actions)",
+              description:
+                "Order quantity (or use 'qty' for TradingView format)",
               example: 0.001,
+            },
+            qty: {
+              type: "string",
+              description:
+                "TradingView format: order quantity as string (maps to 'quantity')",
+              example: "0.001",
             },
             order_type: {
               type: "string",
               enum: ["Market", "Limit"],
-              description: "Order type (select from dropdown)",
+              description:
+                "Order type (select from dropdown). If 'price' is provided, defaults to Limit",
               default: "Market",
               example: "Market",
             },
             price: {
               type: "number",
-              description: "Limit price (required for Limit orders)",
+              description:
+                "Limit price (if provided, order type becomes Limit)",
               example: 50000,
             },
             stop_loss: {
@@ -106,8 +123,27 @@ export function getSwaggerDefinition() {
               description: "Take profit price (optional)",
               example: 51000,
             },
+            trigger_time: {
+              type: "string",
+              description:
+                "TradingView format: trigger time (optional, ignored)",
+            },
+            strategy_id: {
+              type: "string",
+              description:
+                "TradingView format: strategy ID (optional, ignored)",
+            },
+            max_lag: {
+              type: "string",
+              description: "TradingView format: max lag (optional, ignored)",
+            },
+            amount_type: {
+              type: "string",
+              description:
+                "TradingView format: amount type (optional, ignored)",
+            },
           },
-          required: ["action", "symbol"],
+          required: ["symbol"],
         },
         HealthResponse: {
           type: "object",

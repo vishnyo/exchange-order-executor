@@ -67,6 +67,13 @@ export interface WebhookPayload {
   price?: number;
   stop_loss?: number;
   take_profit?: number;
+  // TradingView format support
+  side?: string; // "buy" or "sell" (TradingView format)
+  qty?: string | number; // TradingView format for quantity
+  trigger_time?: string;
+  max_lag?: string;
+  strategy_id?: string;
+  amount_type?: string;
 }
 
 // Verify Bybit Response Types

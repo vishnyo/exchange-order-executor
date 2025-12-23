@@ -495,6 +495,15 @@ app.post("/trade/close", async (req: Request, res: Response) => {
  *                 price: 50000
  *                 stop_loss: 49000
  *                 take_profit: 51000
+ *             tradingViewFormat:
+ *               summary: TradingView format (also supported)
+ *               value:
+ *                 side: "buy"
+ *                 symbol: "BTCUSDT"
+ *                 qty: "0.001"
+ *                 price: "50000"
+ *                 trigger_time: "2024-01-01T00:00:00Z"
+ *                 strategy_id: "cc5b9148-0321-4200-8df7-99f48d95b390"
  *             sell:
  *               summary: Sell order
  *               value:
@@ -558,10 +567,37 @@ app.post("/webhook", async (req: Request, res: Response) => {
       }
     }
 
-    // Validate required fields
-    const action = (data.action || "").toLowerCase();
-    const symbol = (data.symbol || "").toUpperCase();
-    const quantity = data.quantity;
+    // Support both formats: standard format and TradingView format
+    // TradingView format: {side: "buy"/"sell", qty: "0.001", symbol: "BTCUSDT.P", price: "50000"}
+    // Standard format: {action: "buy", quantity: 0.001, symbol: "BTCUSDT", price: 50000}
+    const action = (data.action || data.side || "").toLowerCase();
+    // Normalize symbol: TradingView sends "ETHUSDT.P" for perpetual, Bybit expects "ETHUSDT"
+    let symbol = (data.symbol || "").toUpperCase();
+    // Remove .P suffix if present (TradingView perpetual contract notation)
+    if (symbol.endsWith(".P")) {
+      symbol = symbol.replace(/\.P$/, "");
+    }
+    // Support both 'quantity' and 'qty' (TradingView uses 'qty' as string)
+    const quantity =
+      data.quantity !== undefined
+        ? typeof data.quantity === "string"
+          ? parseFloat(data.quantity)
+          : data.quantity
+        : data.qty !== undefined
+        ? typeof data.qty === "string"
+          ? parseFloat(data.qty)
+          : data.qty
+        : undefined;
+
+    // If price is provided, it's a Limit order, otherwise Market
+    const orderType =
+      data.price !== undefined ? "Limit" : data.order_type || "Market";
+    const price =
+      data.price !== undefined
+        ? typeof data.price === "string"
+          ? parseFloat(data.price)
+          : data.price
+        : undefined;
 
     if (!action || !symbol) {
       console.error(
@@ -588,9 +624,8 @@ app.post("/webhook", async (req: Request, res: Response) => {
           required: ["action", "symbol", "quantity"],
         });
       }
-      const orderType = data.order_type || "Market";
       // Validate price for Limit orders
-      if (orderType === "Limit" && data.price === undefined) {
+      if (orderType === "Limit" && price === undefined) {
         return res.status(400).json({
           error: "price is required for Limit orders",
           required: ["action", "symbol", "quantity", "price"],
@@ -601,7 +636,7 @@ app.post("/webhook", async (req: Request, res: Response) => {
         side: "Buy",
         orderType,
         quantity,
-        price: orderType === "Limit" ? data.price : undefined,
+        price: orderType === "Limit" ? price : undefined,
         stopLoss: data.stop_loss,
         takeProfit: data.take_profit,
       });
@@ -614,9 +649,8 @@ app.post("/webhook", async (req: Request, res: Response) => {
           required: ["action", "symbol", "quantity"],
         });
       }
-      const orderType = data.order_type || "Market";
       // Validate price for Limit orders
-      if (orderType === "Limit" && data.price === undefined) {
+      if (orderType === "Limit" && price === undefined) {
         return res.status(400).json({
           error: "price is required for Limit orders",
           required: ["action", "symbol", "quantity", "price"],
@@ -627,7 +661,7 @@ app.post("/webhook", async (req: Request, res: Response) => {
         side: "Sell",
         orderType,
         quantity,
-        price: orderType === "Limit" ? data.price : undefined,
+        price: orderType === "Limit" ? price : undefined,
         stopLoss: data.stop_loss,
         takeProfit: data.take_profit,
       });
