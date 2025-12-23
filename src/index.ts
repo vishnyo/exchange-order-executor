@@ -706,9 +706,15 @@ app.post("/webhook", async (req: Request, res: Response) => {
 
 // Start server
 app.listen(PORT, () => {
+  const serverUrl =
+    process.env.SWAGGER_SERVER_URL ||
+    process.env.SERVER_URL ||
+    `http://localhost:${PORT}`;
+
   console.log(`TradingView-Bybit Bot running on port ${PORT}`);
   console.log(
     `Bybit Mode: ${bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION"}`
   );
-  console.log(`Webhook endpoint: http://localhost:${PORT}/webhook`);
+  console.log(`Webhook endpoint: ${serverUrl}/webhook`);
+  console.log(`Swagger UI: ${serverUrl}/api-docs`);
 });

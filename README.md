@@ -82,7 +82,9 @@ A Node.js/TypeScript webhook bot that receives trading signals from TradingView 
 ## TradingView Webhook Setup
 
 1. In TradingView, create an alert
-2. Set the webhook URL to: `http://your-server-ip:5000/webhook`
+2. Set the webhook URL to your server URL + `/webhook`:
+   - Production: `https://your-domain.com/webhook` (or `http://your-server-ip:PORT/webhook`)
+   - Make sure to use the actual server URL, not `localhost`
 3. Use the following JSON format in the webhook message:
 
 ### Buy Order (Market)

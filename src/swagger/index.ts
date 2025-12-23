@@ -39,7 +39,7 @@ export function setupSwagger(app: Express): void {
                     process.env.SERVER_URL || 
                     `http://localhost:${process.env.PORT || 5000}`;
   
-  console.log(`Swagger UI available at http://localhost:${process.env.PORT || 5000}/api-docs`);
+  console.log(`Swagger UI available at ${serverUrl}/api-docs`);
   console.log(`Environment: ${environment}`);
   console.log(`Swagger Server URL: ${serverUrl}`);
 }
