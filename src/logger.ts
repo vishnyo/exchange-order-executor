@@ -59,10 +59,13 @@ export const logger = winston.createLogger({
         winston.format.colorize(),
         winston.format.printf(({ timestamp, level, message, ...meta }) => {
           const sanitizedMeta = sanitizeData(meta);
+          const hasMeta =
+            sanitizedMeta &&
+            typeof sanitizedMeta === "object" &&
+            !Array.isArray(sanitizedMeta) &&
+            Object.keys(sanitizedMeta).length > 0;
           return `${timestamp} [${level}]: ${message} ${
-            Object.keys(sanitizedMeta).length > 0
-              ? JSON.stringify(sanitizedMeta, null, 2)
-              : ""
+            hasMeta ? JSON.stringify(sanitizedMeta, null, 2) : ""
           }`;
         })
       ),
