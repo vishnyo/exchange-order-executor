@@ -85,20 +85,50 @@ A Node.js/TypeScript webhook bot that receives trading signals from TradingView 
 2. Set the webhook URL to your server URL + `/webhook`:
    - Production: `https://your-domain.com/webhook` (or `http://your-server-ip:PORT/webhook`)
    - Make sure to use the actual server URL, not `localhost`
-3. Use the following JSON format in the webhook message:
+3. **IMPORTANT**: Set `WEBHOOK_SECRET` in your `.env` file to secure your endpoint
+4. Use the following JSON format in the webhook message:
 
 ### Buy Order (Market)
+
+```json
+{
+  "symbol": "{{ticker}}",
+  "side": "{{strategy.order.action}}",
+  "qty": "{{strategy.order.contracts}}",
+  "webhook_token": "your_webhook_secret_here"
+}
+```
+
+Or using standard format:
 
 ```json
 {
   "action": "buy",
   "symbol": "BTCUSDT",
   "quantity": 0.001,
-  "order_type": "Market"
+  "order_type": "Market",
+  "webhook_token": "your_webhook_secret_here"
 }
 ```
 
 ### Buy Order (Limit)
+
+```json
+{
+  "symbol": "{{ticker}}",
+  "side": "{{strategy.order.action}}",
+  "qty": "{{strategy.order.contracts}}",
+  "price": "{{close}}",
+  "webhook_token": "your_webhook_secret_here",
+  "limit_order_retry": {
+    "enabled": true,
+    "check_delay_ms": 5000,
+    "price_offset": 0.0001
+  }
+}
+```
+
+Or using standard format:
 
 ```json
 {
@@ -108,7 +138,8 @@ A Node.js/TypeScript webhook bot that receives trading signals from TradingView 
   "order_type": "Limit",
   "price": 50000,
   "stop_loss": 49000,
-  "take_profit": 51000
+  "take_profit": 51000,
+  "webhook_token": "your_webhook_secret_here"
 }
 ```
 
@@ -134,13 +165,18 @@ A Node.js/TypeScript webhook bot that receives trading signals from TradingView 
 
 ## Webhook Payload Fields
 
-- **action** (required): `"buy"`, `"sell"`, or `"close"`
 - **symbol** (required): Trading pair symbol (e.g., `"BTCUSDT"`, `"ETHUSDT"`)
-- **quantity** (required for buy/sell): Order quantity
-- **order_type** (optional): `"Market"` (default) or `"Limit"`
-- **price** (required for Limit orders): Limit price
+- **side** or **action** (required): `"buy"`, `"sell"`, or `"close"`
+- **qty** or **quantity** (required for buy/sell): Order quantity
+- **price** (optional, required for Limit orders): Limit price
+- **order_type** (optional): `"Market"` (default) or `"Limit"` (auto-detected if price is provided)
 - **stop_loss** (optional): Stop loss price
 - **take_profit** (optional): Take profit price
+- **webhook_token** (required if `WEBHOOK_SECRET` is set): Authentication token matching your `WEBHOOK_SECRET` value
+- **limit_order_retry** (optional): Configuration for limit order retry logic
+  - **enabled** (boolean): Enable retry logic (default: true)
+  - **check_delay_ms** (number): Delay before checking if order filled (default: 5000ms)
+  - **price_offset** (number): Price offset as percentage (default: 0.0001 = 0.01%)
 
 ## API Endpoints
 
@@ -162,9 +198,82 @@ Receives TradingView webhooks and executes trades.
 
 ## Security
 
-- **Testing**: Always test with `BYBIT_DEMO_TRADING=true` before live trading
-- **Webhook Secret**: Set `WEBHOOK_SECRET` in `.env` and configure it in TradingView for additional security
-- **API Keys**: Never commit your `.env` file to version control
+⚠️ **CRITICAL**: Without `WEBHOOK_SECRET` configured, anyone who knows your server URL can trigger trades!
+
+### Security Model & Token Interception Risk
+
+**Your concern is valid**: If someone intercepts your TradingView webhook request, they could see the token. However, here's the security model:
+
+#### Protection Layers:
+
+1. **HTTPS Encryption (MOST IMPORTANT)** 🔒
+   - **Always use HTTPS in production** - this encrypts the entire request in transit
+   - Without HTTPS, anyone on the network can intercept and read your token
+   - Use a reverse proxy (nginx, Cloudflare, etc.) with SSL/TLS certificates
+   - **This is the primary protection against token interception**
+
+2. **Webhook Token Authentication** 🔑
+   - Prevents unauthorized access if someone discovers your webhook URL
+   - Protects against random attackers who don't have the token
+   - **Set `WEBHOOK_SECRET` in your `.env` file**:
+     ```
+     WEBHOOK_SECRET=***REMOVED***
+     ```
+
+3. **Network Security** 🌐
+   - Use a firewall to restrict access to your server
+   - Consider using a VPN or private network
+   - Monitor webhook logs for suspicious activity
+
+### Webhook Authentication Setup
+
+1. **Set `WEBHOOK_SECRET` in your `.env` file**:
+   ```
+   WEBHOOK_SECRET=***REMOVED***
+   ```
+
+2. **Include the token in your TradingView webhook payload**:
+   ```json
+   {
+     "symbol": "{{ticker}}",
+     "side": "{{strategy.order.action}}",
+     "qty": "{{strategy.order.contracts}}",
+     "price": "{{close}}",
+     "webhook_token": "***REMOVED***",
+     "limit_order_retry": {
+       "enabled": true,
+       "check_delay_ms": 5000,
+       "price_offset": 0.0001
+     }
+   }
+   ```
+
+3. **The server will validate the token** and reject requests without a valid token.
+
+### Security Best Practices Summary
+
+✅ **DO:**
+- Use HTTPS in production (SSL/TLS encryption)
+- Set `WEBHOOK_SECRET` and include it in webhook payloads
+- Test with `BYBIT_DEMO_TRADING=true` before live trading
+- Monitor webhook logs for suspicious activity
+- Use a firewall to restrict server access
+- Never commit your `.env` file to version control
+
+❌ **DON'T:**
+- Don't use HTTP in production (requests are unencrypted)
+- Don't expose your webhook URL publicly
+- Don't share your `WEBHOOK_SECRET` with anyone
+- Don't use the same token for multiple services
+- Don't skip HTTPS - this is your primary protection
+
+### Understanding the Risk
+
+**If someone intercepts your request:**
+- **With HTTPS**: They can't read the token (encrypted in transit) ✅
+- **Without HTTPS**: They can see the token in plain text ❌
+
+**Bottom line**: Always use HTTPS in production. The token provides protection against URL discovery attacks, but HTTPS protects against network interception.
 
 ## Environment Modes
 

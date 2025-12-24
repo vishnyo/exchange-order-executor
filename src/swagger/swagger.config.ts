@@ -123,6 +123,12 @@ export function getSwaggerDefinition() {
               description: "Take profit price (optional)",
               example: 51000,
             },
+            webhook_token: {
+              type: "string",
+              description:
+                "Webhook authentication token (required if WEBHOOK_SECRET is set in environment). Include this in your TradingView webhook payload for security.",
+              example: "your_webhook_secret_here",
+            },
             limit_order_retry: {
               type: "object",
               description:

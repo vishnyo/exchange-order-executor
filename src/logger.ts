@@ -1,0 +1,84 @@
+import winston from "winston";
+
+/**
+ * Sanitize sensitive data from objects before logging
+ */
+function sanitizeData(obj: unknown): unknown {
+  if (typeof obj !== "object" || obj === null) {
+    return obj;
+  }
+
+  if (Array.isArray(obj)) {
+    return obj.map(sanitizeData);
+  }
+
+  const sanitized: Record<string, unknown> = {};
+  const sensitiveKeys = [
+    "apiKey",
+    "apiSecret",
+    "api_key",
+    "api_secret",
+    "webhook_token",
+    "webhook_secret",
+    "secret",
+    "token",
+    "password",
+    "authorization",
+  ];
+
+  for (const [key, value] of Object.entries(obj)) {
+    const lowerKey = key.toLowerCase();
+    if (
+      sensitiveKeys.some((sensitive) => lowerKey.includes(sensitive.toLowerCase()))
+    ) {
+      sanitized[key] = "***REDACTED***";
+    } else if (typeof value === "object" && value !== null) {
+      sanitized[key] = sanitizeData(value);
+    } else {
+      sanitized[key] = value;
+    }
+  }
+
+  return sanitized;
+}
+
+/**
+ * Create logger instance with structured logging
+ */
+export const logger = winston.createLogger({
+  level: process.env.LOG_LEVEL || (process.env.NODE_ENV === "production" ? "info" : "debug"),
+  format: winston.format.combine(
+    winston.format.timestamp(),
+    winston.format.errors({ stack: true }),
+    winston.format.json()
+  ),
+  defaultMeta: { service: "tradingview-bybit-bot" },
+  transports: [
+    new winston.transports.Console({
+      format: winston.format.combine(
+        winston.format.colorize(),
+        winston.format.printf(({ timestamp, level, message, ...meta }) => {
+          const sanitizedMeta = sanitizeData(meta);
+          return `${timestamp} [${level}]: ${message} ${
+            Object.keys(sanitizedMeta).length > 0
+              ? JSON.stringify(sanitizedMeta, null, 2)
+              : ""
+          }`;
+        })
+      ),
+    }),
+  ],
+});
+
+/**
+ * Log helper that automatically sanitizes sensitive data
+ */
+export function logWithContext(
+  level: "info" | "warn" | "error" | "debug",
+  message: string,
+  meta?: Record<string, unknown>
+): void {
+  const sanitizedMeta = meta ? sanitizeData(meta) : undefined;
+  logger[level](message, sanitizedMeta);
+}
+

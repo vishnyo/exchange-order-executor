@@ -5,6 +5,8 @@ import type {
   OrderResult,
   Position,
 } from "./types";
+import { DEFAULT_RETRY_DELAY_MS, DEFAULT_PRICE_OFFSET, MAX_RETRY_ATTEMPTS } from "./constants";
+import { logger, logWithContext } from "./logger";
 
 /**
  * Bybit Client using the official bybit-api SDK
@@ -31,7 +33,7 @@ export class BybitClientSDK {
     this.demoTrading = config.demoTrading || false;
 
     if (!config.apiKey || !config.apiSecret) {
-      console.warn("Bybit API credentials not provided");
+      logger.warn("Bybit API credentials not provided");
     }
 
     // SDK automatically handles URLs:
@@ -48,13 +50,12 @@ export class BybitClientSDK {
         ? "https://api-demo.bybit.com"
         : "https://api.bybit.com";
 
-      console.log("BybitClientSDK initialized:", {
+      logWithContext("debug", "BybitClientSDK initialized", {
         mode: this.demoTrading ? "DEMO_TRADING" : "PRODUCTION",
         demoTrading: this.demoTrading,
         expectedBaseUrl,
         apiKeyLength: config.apiKey?.length || 0,
         apiSecretLength: config.apiSecret?.length || 0,
-        apiKeyPrefix: config.apiKey?.substring(0, 10) + "...",
         note: "SDK automatically sets baseUrl based on configuration",
       });
     }
@@ -83,7 +84,10 @@ export class BybitClientSDK {
         result: result || {},
       };
     } catch (error) {
-      console.error("SDK getAccountBalance error:", error);
+      logWithContext("error", "SDK getAccountBalance error", {
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      });
       // SDK errors can be in different formats
       const err = error as {
         retCode?: number;
@@ -208,14 +212,12 @@ export class BybitClientSDK {
 
       // Log adjustment if quantity was changed
       if (quantityValidation.adjusted) {
-        console.log(
-          `Quantity adjusted for ${params.symbol}: ${quantityValidation.reason}`
-        );
-        if (process.env.DEBUG === "true") {
-          console.log(
-            `Original: ${params.quantity}, Adjusted: ${finalQuantity}`
-          );
-        }
+        logWithContext("info", "Quantity adjusted", {
+          symbol: params.symbol,
+          reason: quantityValidation.reason,
+          original: params.quantity,
+          adjusted: finalQuantity,
+        });
       }
 
       const result = await this.client.submitOrder({
@@ -283,22 +285,20 @@ export class BybitClientSDK {
           (!filledPrice || filledPrice <= 0) &&
           orderData.orderId
         ) {
-          if (process.env.DEBUG === "true") {
-            console.log(
-              `Market order ${orderData.orderId} is filled but price not in initial response. Querying order status...`
-            );
-          }
+          logWithContext("debug", "Market order filled but price missing, querying status", {
+            orderId: orderData.orderId,
+            symbol: params.symbol,
+          });
           const orderStatus = await this.getOrderStatus(
             orderData.orderId,
             params.symbol
           );
           if (orderStatus.filledPrice && orderStatus.filledPrice > 0) {
             filledPrice = orderStatus.filledPrice;
-            if (process.env.DEBUG === "true") {
-              console.log(
-                `Retrieved filled price from order status: ${filledPrice}`
-              );
-            }
+            logWithContext("debug", "Retrieved filled price from order status", {
+              orderId: orderData.orderId,
+              filledPrice,
+            });
           }
         }
 
@@ -381,9 +381,11 @@ export class BybitClientSDK {
       // Close position by placing opposite order
       const closeSide: "Buy" | "Sell" = side === "Buy" ? "Sell" : "Buy";
 
-      console.log(
-        `Closing position: ${symbol}, side=${closeSide}, size=${size}`
-      );
+      logWithContext("info", "Closing position", {
+        symbol,
+        closeSide,
+        size,
+      });
 
       return await this.placeOrder({
         symbol,
@@ -474,16 +476,20 @@ export class BybitClientSDK {
         // Cache the result
         this.instrumentCache.set(symbol, info);
 
-        if (process.env.DEBUG === "true") {
-          console.log(`Instrument info for ${symbol}:`, info);
-        }
+        logWithContext("debug", "Retrieved instrument info", {
+          symbol,
+          info,
+        });
 
         return info;
       }
 
       return null;
     } catch (error) {
-      console.error(`Failed to get instrument info for ${symbol}:`, error);
+      logWithContext("error", "Failed to get instrument info", {
+        symbol,
+        error: error instanceof Error ? error.message : String(error),
+      });
       return null;
     }
   }
@@ -532,7 +538,10 @@ export class BybitClientSDK {
 
       return null;
     } catch (error) {
-      console.error(`Failed to get current price for ${symbol}:`, error);
+      logWithContext("error", "Failed to get current price", {
+        symbol,
+        error: error instanceof Error ? error.message : String(error),
+      });
       return null;
     }
   }
@@ -599,11 +608,13 @@ export class BybitClientSDK {
             order.leavesQty &&
             parseFloat(order.leavesQty) > 0;
 
-          if (process.env.DEBUG === "true") {
-            console.log(
-              `Order ${orderId} is open with status: ${orderStatus}, cumExecQty: ${order.cumExecQty}, leavesQty: ${order.leavesQty}`
-            );
-          }
+          logWithContext("debug", "Order is open", {
+            orderId,
+            orderStatus,
+            cumExecQty: order.cumExecQty,
+            leavesQty: order.leavesQty,
+            isPartiallyFilled,
+          });
 
           return {
             success: true,
@@ -682,7 +693,10 @@ export class BybitClientSDK {
         }
       } catch (historyError) {
         // If we can't get history, continue with assumption
-        console.warn(`Could not get order history: ${historyError}`);
+        logWithContext("warn", "Could not get order history", {
+          orderId,
+          error: historyError instanceof Error ? historyError.message : String(historyError),
+        });
       }
 
       // If order not found in open orders or history, it could be:
@@ -691,18 +705,21 @@ export class BybitClientSDK {
       // 3. Not yet in history (recently filled/cancelled)
       // For Limit orders in retry logic, we'll be conservative and assume not filled
       // This way we'll retry with adjusted price if needed
-      if (process.env.DEBUG === "true") {
-        console.log(
-          `Order ${orderId} not found in open orders or history. Status unknown - assuming not filled for retry logic.`
-        );
-      }
+      logWithContext("debug", "Order not found in open orders or history", {
+        orderId,
+        note: "Status unknown - assuming not filled for retry logic",
+      });
       return {
         success: true,
         filled: false,
         orderStatus: "Unknown",
       };
     } catch (error) {
-      console.error(`Failed to get order status for ${orderId}:`, error);
+      logWithContext("error", "Failed to get order status", {
+        orderId,
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      });
       // On error, assume order is not filled so we can retry
       return {
         success: false,
@@ -773,8 +790,8 @@ export class BybitClientSDK {
 
     const retryConfig = params.limitOrderRetry || {
       enabled: true,
-      checkDelayMs: 5000,
-      priceOffset: 0.0001, // Default: 0.01% (0.0001)
+      checkDelayMs: DEFAULT_RETRY_DELAY_MS,
+      priceOffset: DEFAULT_PRICE_OFFSET,
     };
 
     if (!retryConfig.enabled) {
@@ -782,13 +799,16 @@ export class BybitClientSDK {
       return await this._placeOrderInternal(params);
     }
 
-    const delay = retryConfig.checkDelayMs || 5000;
-    const priceOffset = retryConfig.priceOffset || 0.0001; // Default: 0.01% (0.0001)
+    const delay = retryConfig.checkDelayMs || DEFAULT_RETRY_DELAY_MS;
+    const priceOffset = retryConfig.priceOffset || DEFAULT_PRICE_OFFSET;
 
     // Step 1: Place initial limit order (without retry logic to avoid recursion)
-    console.log(
-      `Placing limit order: ${params.symbol} ${params.side} ${params.quantity} @ ${params.price}`
-    );
+    logWithContext("info", "Placing limit order with retry", {
+      symbol: params.symbol,
+      side: params.side,
+      quantity: params.quantity,
+      price: params.price,
+    });
     const initialResult = await this._placeOrderInternal(params);
 
     if (!initialResult.success || !initialResult.orderId) {
@@ -800,12 +820,13 @@ export class BybitClientSDK {
     // Run retry logic in background (fire and forget)
     // This allows the webhook to return immediately without blocking other requests
     // The retry will happen asynchronously after the delay
-    this.handleLimitOrderRetry(orderId, params, delay, priceOffset).catch(
+    this.handleLimitOrderRetry(orderId, params, delay, priceOffset, 0).catch(
       (error) => {
-        console.error(
-          `Error in background retry logic for order ${orderId}:`,
-          error
-        );
+        logWithContext("error", "Error in background retry logic", {
+          orderId,
+          error: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        });
       }
     );
 
@@ -829,57 +850,75 @@ export class BybitClientSDK {
    * @param params - Original order parameters
    * @param delay - Delay before checking order status
    * @param priceOffset - Price offset percentage
+   * @param attempt - Current retry attempt (0-based)
    */
   private async handleLimitOrderRetry(
     orderId: string,
     params: PlaceOrderParams,
     delay: number,
-    priceOffset: number
+    priceOffset: number,
+    attempt: number
   ): Promise<void> {
+    // Prevent infinite retries
+    if (attempt >= MAX_RETRY_ATTEMPTS) {
+      logWithContext("warn", "Max retry attempts reached", {
+        orderId,
+        symbol: params.symbol,
+        attempts: attempt,
+        maxAttempts: MAX_RETRY_ATTEMPTS,
+      });
+      return;
+    }
     // Step 2: Wait for delay
-    console.log(
-      `[Background] Waiting ${delay}ms before checking order status for ${orderId}...`
-    );
+    logWithContext("debug", "Waiting before checking order status", {
+      orderId,
+      delay,
+      attempt: attempt + 1,
+    });
     await new Promise((resolve) => setTimeout(resolve, delay));
 
     // Step 3: Check if order was filled
     const orderStatus = await this.getOrderStatus(orderId, params.symbol);
 
     if (!orderStatus.success) {
-      console.warn(
-        `[Background] Failed to get order status for ${orderId}. Proceeding with retry logic.`
-      );
+      logWithContext("warn", "Failed to get order status, proceeding with retry", {
+        orderId,
+        attempt: attempt + 1,
+      });
     } else if (orderStatus.filled) {
-      console.log(
-        `[Background] Order ${orderId} was filled${
-          orderStatus.filledPrice ? ` at price ${orderStatus.filledPrice}` : ""
-        }`
-      );
+      logWithContext("info", "Order was filled, no retry needed", {
+        orderId,
+        filledPrice: orderStatus.filledPrice,
+      });
       return; // Order filled, no retry needed
     }
 
     // Step 4: Order not filled - cancel and place new order with adjusted price
-    console.log(
-      `[Background] Order ${orderId} not filled (status: ${
-        orderStatus.orderStatus || "Unknown"
-      }). Cancelling and retrying with adjusted price...`
-    );
+    logWithContext("info", "Order not filled, cancelling and retrying", {
+      orderId,
+      status: orderStatus.orderStatus || "Unknown",
+      attempt: attempt + 1,
+      maxAttempts: MAX_RETRY_ATTEMPTS,
+    });
 
     // Cancel the original order
     const cancelResult = await this.cancelOrder(orderId, params.symbol);
     if (!cancelResult.success) {
-      console.warn(
-        `[Background] Failed to cancel order ${orderId}: ${cancelResult.error}`
-      );
+      logWithContext("warn", "Failed to cancel order", {
+        orderId,
+        error: cancelResult.error,
+        note: "Continuing anyway - order might already be cancelled",
+      });
       // Continue anyway - might already be cancelled
     }
 
     // Get current market price
     const currentPrice = await this.getCurrentPrice(params.symbol);
     if (!currentPrice) {
-      console.error(
-        `[Background] Failed to get current market price for retry of order ${orderId}`
-      );
+      logWithContext("error", "Failed to get current market price for retry", {
+        orderId,
+        symbol: params.symbol,
+      });
       return;
     }
 
@@ -910,15 +949,18 @@ export class BybitClientSDK {
       }
     }
 
-    console.log(
-      `[Background] Placing new limit order: ${params.symbol} ${params.side} ${
-        params.quantity
-      } @ ${newPrice.toFixed(2)} (current: ${currentPrice}, offset: ${(
-        priceOffset * 100
-      ).toFixed(4)}% = ${offsetAmount.toFixed(4)})`
-    );
+    logWithContext("info", "Placing new limit order with adjusted price", {
+      symbol: params.symbol,
+      side: params.side,
+      quantity: params.quantity,
+      newPrice: newPrice.toFixed(2),
+      currentPrice,
+      offsetPercent: (priceOffset * 100).toFixed(4),
+      offsetAmount: offsetAmount.toFixed(4),
+      attempt: attempt + 1,
+    });
 
-    // Place new order with adjusted price (without retry logic to avoid infinite loop)
+    // Place new order with adjusted price (with retry logic for additional attempts)
     const retryParams: PlaceOrderParams = {
       symbol: params.symbol,
       side: params.side,
@@ -927,19 +969,47 @@ export class BybitClientSDK {
       price: newPrice,
       stopLoss: params.stopLoss,
       takeProfit: params.takeProfit,
-      limitOrderRetry: { enabled: false }, // Disable retry for the retry order
+      // Allow one more retry attempt if we haven't reached max
+      limitOrderRetry:
+        attempt + 1 < MAX_RETRY_ATTEMPTS
+          ? {
+              enabled: true,
+              checkDelayMs: delay,
+              priceOffset,
+            }
+          : { enabled: false }, // Disable retry if we're at max attempts
     };
 
     const retryResult = await this._placeOrderInternal(retryParams);
 
-    if (retryResult.success) {
-      console.log(
-        `[Background] Retry order placed successfully: ${retryResult.orderId} for original order ${orderId}`
-      );
+    if (retryResult.success && retryResult.orderId) {
+      logWithContext("info", "Retry order placed successfully", {
+        originalOrderId: orderId,
+        newOrderId: retryResult.orderId,
+        attempt: attempt + 1,
+      });
+
+      // If retry is enabled for this new order, start the retry process again
+      if (retryParams.limitOrderRetry?.enabled) {
+        this.handleLimitOrderRetry(
+          retryResult.orderId,
+          retryParams,
+          delay,
+          priceOffset,
+          attempt + 1
+        ).catch((error) => {
+          logWithContext("error", "Error in subsequent retry logic", {
+            orderId: retryResult.orderId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      }
     } else {
-      console.error(
-        `[Background] Failed to place retry order for ${orderId}: ${retryResult.error}`
-      );
+      logWithContext("error", "Failed to place retry order", {
+        originalOrderId: orderId,
+        error: retryResult.error,
+        attempt: attempt + 1,
+      });
     }
   }
 
@@ -958,9 +1028,9 @@ export class BybitClientSDK {
     if (!instrumentInfo) {
       // If we can't get instrument info, proceed with original quantity
       // (might fail, but we'll let Bybit API handle the error)
-      console.warn(
-        `Could not fetch instrument info for ${symbol}, using original quantity`
-      );
+      logWithContext("warn", "Could not fetch instrument info, using original quantity", {
+        symbol,
+      });
       return { quantity, adjusted: false };
     }
 

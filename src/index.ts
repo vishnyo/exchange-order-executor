@@ -1,5 +1,7 @@
 import express, { Request, Response } from "express";
 import dotenv from "dotenv";
+import rateLimit from "express-rate-limit";
+import helmet from "helmet";
 // Using official bybit-api SDK (handles authentication automatically)
 import { BybitClientSDK as BybitClient } from "./bybit-client-sdk";
 import { validateWebhook } from "./webhook-validator";
@@ -10,6 +12,23 @@ import type {
 } from "./types";
 import { setupSwagger } from "./swagger";
 import { resolve } from "path";
+import { logger, logWithContext } from "./logger";
+import {
+  validateSymbol,
+  validateQuantity,
+  validatePrice,
+  validateAction,
+  validateOrderType,
+} from "./validators";
+import {
+  RATE_LIMIT_WINDOW_MS,
+  RATE_LIMIT_MAX_REQUESTS,
+  REQUEST_TIMEOUT_MS,
+  QUEUE_CLEANUP_INTERVAL_MS,
+  QUEUE_MAX_AGE_MS,
+  DEFAULT_RETRY_DELAY_MS,
+  DEFAULT_PRICE_OFFSET,
+} from "./constants";
 
 // Determine which .env file to load
 // Demo mode: .env.demo
@@ -24,19 +43,61 @@ const envPath = resolve(process.cwd(), ENV_FILE);
 const envLoaded = dotenv.config({ path: envPath, override: true });
 
 if (envLoaded.error) {
-  console.warn(
-    `Warning: Could not load ${ENV_FILE}: ${envLoaded.error.message}`
-  );
+  logger.warn(`Warning: Could not load ${ENV_FILE}: ${envLoaded.error.message}`);
 } else {
-  console.log(`✓ Loaded environment from: ${ENV_FILE}`);
+  logger.info(`Loaded environment from: ${ENV_FILE}`);
   // Log which environment is active
   const isDemoTrading = process.env.BYBIT_DEMO_TRADING === "true";
   const mode = isDemoTrading ? "DEMO_TRADING" : "PRODUCTION";
-  console.log(`✓ Environment mode: ${mode}`);
+  logger.info(`Environment mode: ${mode}`);
 }
 
+// Global error handlers (must be set up early)
+process.on("unhandledRejection", (reason, promise) => {
+  logger.error("Unhandled Rejection", {
+    reason,
+    promise: promise.toString(),
+    stack: reason instanceof Error ? reason.stack : undefined,
+  });
+});
+
+process.on("uncaughtException", (error) => {
+  logger.error("Uncaught Exception", {
+    error: error.message,
+    stack: error.stack,
+  });
+  // Give logger time to flush, then exit
+  setTimeout(() => {
+    process.exit(1);
+  }, 1000);
+});
+
 const app = express();
-app.use(express.json());
+
+// Security middleware
+app.use(helmet());
+
+// Body parsing
+app.use(express.json({ limit: "10mb" }));
+
+// Rate limiting for webhook endpoint
+const webhookRateLimiter = rateLimit({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  max: RATE_LIMIT_MAX_REQUESTS,
+  message: {
+    error: "Too many requests, please try again later",
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+// General rate limiting for other endpoints
+const generalRateLimiter = rateLimit({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  max: RATE_LIMIT_MAX_REQUESTS * 2, // More lenient for non-webhook endpoints
+  standardHeaders: true,
+  legacyHeaders: false,
+});
 
 // Setup Swagger documentation
 setupSwagger(app);
@@ -59,16 +120,43 @@ const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
 const PORT = parseInt(process.env.PORT || "5000", 10);
 const DEBUG = process.env.DEBUG === "true";
 
+// Security warning: Check if webhook secret is set in production
+const isProduction = process.env.NODE_ENV === "production";
+if (isProduction && !WEBHOOK_SECRET) {
+  logger.error(
+    "CRITICAL: WEBHOOK_SECRET is not set in production! Webhook endpoint is OPEN to anyone!"
+  );
+  logger.error(
+    "Set WEBHOOK_SECRET in your .env file and include it in your TradingView webhook payload as 'webhook_token'"
+  );
+}
+
 // Request queue per symbol to prevent concurrent processing
 // This ensures only one webhook for a symbol is processed at a time
 interface QueuedRequest {
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
   handler: () => Promise<unknown>;
+  timestamp: number; // For cleanup
 }
 
 const symbolQueues: Map<string, QueuedRequest[]> = new Map();
 const symbolLocks: Map<string, boolean> = new Map();
+
+// Cleanup old queues periodically to prevent memory leaks
+setInterval(() => {
+  const now = Date.now();
+  for (const [symbol, queue] of symbolQueues.entries()) {
+    // Remove requests older than QUEUE_MAX_AGE_MS
+    const filtered = queue.filter((req) => now - req.timestamp < QUEUE_MAX_AGE_MS);
+    if (filtered.length === 0) {
+      symbolQueues.delete(symbol);
+      symbolLocks.delete(symbol);
+    } else {
+      symbolQueues.set(symbol, filtered);
+    }
+  }
+}, QUEUE_CLEANUP_INTERVAL_MS);
 
 /**
  * Process webhook requests for a symbol sequentially to prevent race conditions
@@ -88,6 +176,7 @@ async function processSymbolRequest<T>(
       resolve: resolve as (value: unknown) => void,
       reject,
       handler: handler as () => Promise<unknown>,
+      timestamp: Date.now(),
     };
 
     queue.push(queuedRequest);
@@ -115,9 +204,20 @@ async function processNextInQueue(symbol: string): Promise<void> {
   const request = queue.shift()!;
 
   try {
-    const result = await request.handler();
+    // Add timeout to handler
+    const timeoutPromise = new Promise((_, timeoutReject) => {
+      setTimeout(() => {
+        timeoutReject(new Error(`Request timeout after ${REQUEST_TIMEOUT_MS}ms`));
+      }, REQUEST_TIMEOUT_MS);
+    });
+
+    const result = await Promise.race([request.handler(), timeoutPromise]);
     request.resolve(result);
   } catch (error) {
+    logger.error("Error processing queued request", {
+      symbol,
+      error: error instanceof Error ? error.message : String(error),
+    });
     request.reject(error);
   } finally {
     // Unlock and process next
@@ -141,7 +241,7 @@ async function processNextInQueue(symbol: string): Promise<void> {
  *             schema:
  *               $ref: '#/components/schemas/HealthResponse'
  */
-app.get("/health", (req: Request, res: Response) => {
+app.get("/health", generalRateLimiter, (req: Request, res: Response) => {
   res.json({
     status: "healthy",
     service: "tradingview-bybit-bot",
@@ -169,7 +269,7 @@ app.get("/health", (req: Request, res: Response) => {
  *       500:
  *         description: Connection failed
  */
-app.get("/verify/bybit", async (req: Request, res: Response) => {
+app.get("/verify/bybit", generalRateLimiter, async (req: Request, res: Response) => {
   try {
     // Check if API keys are configured
     if (!apiKey || !apiSecret) {
@@ -260,6 +360,140 @@ app.get("/verify/bybit", async (req: Request, res: Response) => {
 });
 
 /**
+ * Shared function to execute a trade order (buy or sell)
+ * Validates input and executes the order
+ */
+async function executeTradeOrder(
+  side: "Buy" | "Sell",
+  req: Request,
+  res: Response
+): Promise<Response> {
+  try {
+    const { symbol, quantity, order_type, price, stop_loss, take_profit } =
+      req.body;
+
+    // Validate symbol
+    const normalizedSymbol = (symbol || "").toUpperCase();
+    const symbolValidation = validateSymbol(normalizedSymbol);
+    if (!symbolValidation.valid) {
+      return res.status(400).json({
+        status: "error",
+        message: "Invalid symbol",
+        error: symbolValidation.error,
+      });
+    }
+
+    // Validate quantity
+    const quantityValidation = validateQuantity(quantity);
+    if (!quantityValidation.valid) {
+      return res.status(400).json({
+        status: "error",
+        message: "Invalid quantity",
+        error: quantityValidation.error,
+      });
+    }
+
+    const numQuantity =
+      typeof quantity === "string" ? parseFloat(quantity) : quantity;
+
+    // Validate order type
+    const orderType = order_type || "Market";
+    const orderTypeValidation = validateOrderType(orderType);
+    if (!orderTypeValidation.valid) {
+      return res.status(400).json({
+        status: "error",
+        message: "Invalid order type",
+        error: orderTypeValidation.error,
+      });
+    }
+
+    // Validate price for Limit orders
+    if (orderType === "Limit") {
+      const priceValidation = validatePrice(price);
+      if (!priceValidation.valid) {
+        return res.status(400).json({
+          status: "error",
+          message: "Invalid price for Limit order",
+          error: priceValidation.error,
+        });
+      }
+    }
+
+    // Map limit_order_retry from snake_case to camelCase if provided
+    const limitOrderRetry = req.body.limit_order_retry
+      ? {
+          enabled:
+            req.body.limit_order_retry.enabled !== undefined
+              ? req.body.limit_order_retry.enabled
+              : true,
+          checkDelayMs:
+            req.body.limit_order_retry.check_delay_ms ||
+            DEFAULT_RETRY_DELAY_MS,
+          priceOffset:
+            req.body.limit_order_retry.price_offset || DEFAULT_PRICE_OFFSET,
+        }
+      : undefined;
+
+    const numPrice = price
+      ? typeof price === "string"
+        ? parseFloat(price)
+        : price
+      : undefined;
+
+    logWithContext("info", `Executing ${side.toLowerCase()} order`, {
+      symbol: normalizedSymbol,
+      quantity: numQuantity,
+      orderType,
+      price: numPrice,
+    });
+
+    const result = await bybitClient.placeOrder({
+      symbol: normalizedSymbol,
+      side,
+      orderType,
+      quantity: numQuantity,
+      price: orderType === "Limit" ? numPrice : undefined,
+      stopLoss: stop_loss,
+      takeProfit: take_profit,
+      limitOrderRetry,
+    });
+
+    if (result.success) {
+      logWithContext("info", `${side} order executed successfully`, {
+        symbol: normalizedSymbol,
+        orderId: result.orderId,
+      });
+      return res.json({
+        status: "success",
+        message: `${side.toLowerCase()} order executed`,
+        result,
+      });
+    } else {
+      logWithContext("error", `${side} order execution failed`, {
+        symbol: normalizedSymbol,
+        error: result.error,
+      });
+      return res.status(500).json({
+        status: "error",
+        message: "Trade execution failed",
+        error: result.error,
+        result,
+      });
+    }
+  } catch (error) {
+    const err = error as { message?: string };
+    logWithContext("error", `Error executing ${side.toLowerCase()} order`, {
+      error: err.message,
+      stack: err instanceof Error ? err.stack : undefined,
+    });
+    return res.status(500).json({
+      status: "error",
+      message: err.message || "Internal server error",
+    });
+  }
+}
+
+/**
  * @swagger
  * /trade/buy:
  *   post:
@@ -300,74 +534,8 @@ app.get("/verify/bybit", async (req: Request, res: Response) => {
  *       500:
  *         description: Trade execution failed
  */
-app.post("/trade/buy", async (req: Request, res: Response) => {
-  try {
-    const { symbol, quantity, order_type, price, stop_loss, take_profit } =
-      req.body;
-
-    if (!symbol || quantity === undefined) {
-      return res.status(400).json({
-        status: "error",
-        message: "Missing required fields",
-        error: "symbol and quantity are required",
-      });
-    }
-
-    const orderType = order_type || "Market";
-
-    // Validate price for Limit orders
-    if (orderType === "Limit" && price === undefined) {
-      return res.status(400).json({
-        status: "error",
-        message: "Missing required field",
-        error: "price is required for Limit orders",
-      });
-    }
-
-    // Map limit_order_retry from snake_case to camelCase if provided
-    const limitOrderRetry = req.body.limit_order_retry
-      ? {
-          enabled:
-            req.body.limit_order_retry.enabled !== undefined
-              ? req.body.limit_order_retry.enabled
-              : true,
-          checkDelayMs: req.body.limit_order_retry.check_delay_ms,
-          priceOffset: req.body.limit_order_retry.price_offset,
-        }
-      : undefined;
-
-    const result = await bybitClient.placeOrder({
-      symbol: symbol.toUpperCase(),
-      side: "Buy",
-      orderType,
-      quantity,
-      price: orderType === "Limit" ? price : undefined,
-      stopLoss: stop_loss,
-      takeProfit: take_profit,
-      limitOrderRetry,
-    });
-
-    if (result.success) {
-      return res.json({
-        status: "success",
-        message: "buy order executed",
-        result,
-      });
-    } else {
-      return res.status(500).json({
-        status: "error",
-        message: "Trade execution failed",
-        error: result.error,
-        result,
-      });
-    }
-  } catch (error) {
-    const err = error as { message?: string };
-    return res.status(500).json({
-      status: "error",
-      message: err.message || "Internal server error",
-    });
-  }
+app.post("/trade/buy", generalRateLimiter, (req: Request, res: Response) => {
+  return executeTradeOrder("Buy", req, res);
 });
 
 /**
@@ -411,74 +579,8 @@ app.post("/trade/buy", async (req: Request, res: Response) => {
  *       500:
  *         description: Trade execution failed
  */
-app.post("/trade/sell", async (req: Request, res: Response) => {
-  try {
-    const { symbol, quantity, order_type, price, stop_loss, take_profit } =
-      req.body;
-
-    if (!symbol || quantity === undefined) {
-      return res.status(400).json({
-        status: "error",
-        message: "Missing required fields",
-        error: "symbol and quantity are required",
-      });
-    }
-
-    const orderType = order_type || "Market";
-
-    // Validate price for Limit orders
-    if (orderType === "Limit" && price === undefined) {
-      return res.status(400).json({
-        status: "error",
-        message: "Missing required field",
-        error: "price is required for Limit orders",
-      });
-    }
-
-    // Map limit_order_retry from snake_case to camelCase if provided
-    const limitOrderRetry = req.body.limit_order_retry
-      ? {
-          enabled:
-            req.body.limit_order_retry.enabled !== undefined
-              ? req.body.limit_order_retry.enabled
-              : true,
-          checkDelayMs: req.body.limit_order_retry.check_delay_ms,
-          priceOffset: req.body.limit_order_retry.price_offset,
-        }
-      : undefined;
-
-    const result = await bybitClient.placeOrder({
-      symbol: symbol.toUpperCase(),
-      side: "Sell",
-      orderType,
-      quantity,
-      price: orderType === "Limit" ? price : undefined,
-      stopLoss: stop_loss,
-      takeProfit: take_profit,
-      limitOrderRetry,
-    });
-
-    if (result.success) {
-      return res.json({
-        status: "success",
-        message: "sell order executed",
-        result,
-      });
-    } else {
-      return res.status(500).json({
-        status: "error",
-        message: "Trade execution failed",
-        error: result.error,
-        result,
-      });
-    }
-  } catch (error) {
-    const err = error as { message?: string };
-    return res.status(500).json({
-      status: "error",
-      message: err.message || "Internal server error",
-    });
-  }
+app.post("/trade/sell", generalRateLimiter, (req: Request, res: Response) => {
+  return executeTradeOrder("Sell", req, res);
 });
 
 /**
@@ -522,7 +624,7 @@ app.post("/trade/sell", async (req: Request, res: Response) => {
  *       500:
  *         description: Failed to close position
  */
-app.post("/trade/close", async (req: Request, res: Response) => {
+app.post("/trade/close", generalRateLimiter, async (req: Request, res: Response) => {
   try {
     const { symbol } = req.body;
 
@@ -534,15 +636,35 @@ app.post("/trade/close", async (req: Request, res: Response) => {
       });
     }
 
-    const result = await bybitClient.closePosition(symbol.toUpperCase());
+    const normalizedSymbol = symbol.toUpperCase();
+    const symbolValidation = validateSymbol(normalizedSymbol);
+    if (!symbolValidation.valid) {
+      return res.status(400).json({
+        status: "error",
+        message: "Invalid symbol",
+        error: symbolValidation.error,
+      });
+    }
+
+    logWithContext("info", "Closing position", { symbol: normalizedSymbol });
+
+    const result = await bybitClient.closePosition(normalizedSymbol);
 
     if (result.success) {
+      logWithContext("info", "Position closed successfully", {
+        symbol: normalizedSymbol,
+        orderId: result.orderId,
+      });
       return res.json({
         status: "success",
         message: "close order executed",
         result,
       });
     } else {
+      logWithContext("error", "Failed to close position", {
+        symbol: normalizedSymbol,
+        error: result.error,
+      });
       return res.status(500).json({
         status: "error",
         message: "Failed to close position",
@@ -552,6 +674,10 @@ app.post("/trade/close", async (req: Request, res: Response) => {
     }
   } catch (error) {
     const err = error as { message?: string };
+    logWithContext("error", "Error closing position", {
+      error: err.message,
+      stack: err instanceof Error ? err.stack : undefined,
+    });
     return res.status(500).json({
       status: "error",
       message: err.message || "Internal server error",
@@ -683,36 +809,70 @@ app.post("/trade/close", async (req: Request, res: Response) => {
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  */
-app.post("/webhook", async (req: Request, res: Response) => {
+app.post("/webhook", webhookRateLimiter, async (req: Request, res: Response) => {
   try {
     const data = req.body as WebhookPayload;
 
     if (!data) {
-      console.warn("Received empty webhook payload");
+      logWithContext("warn", "Received empty webhook payload", {
+        ip: req.ip,
+      });
       return res.status(400).json({ error: "No data received" });
     }
 
-    if (DEBUG) {
-      console.log("Received webhook:", JSON.stringify(data, null, 2));
+    logWithContext("debug", "Received webhook request", {
+      hasData: !!data,
+      ip: req.ip,
+    });
+
+    // Validate webhook secret (required for security)
+    // Supports two methods:
+    // 1. Token in body: Include "webhook_token": "your_secret" in the JSON payload (TradingView compatible)
+    // 2. HMAC signature: Include X-Signature or X-Webhook-Signature header (for other webhook sources)
+    const allowMissingSecret = !isProduction && isDemoTrading;
+    if (!validateWebhook(req, WEBHOOK_SECRET, allowMissingSecret)) {
+      logWithContext("warn", "Webhook validation failed", {
+        ip: req.ip,
+        hasSecret: !!WEBHOOK_SECRET,
+      });
+      return res.status(401).json({
+        error: "Invalid webhook secret",
+        hint: "Include 'webhook_token' in your request body or provide HMAC signature in headers",
+      });
     }
 
-    // Optional: Validate webhook secret
-    if (WEBHOOK_SECRET) {
-      if (!validateWebhook(req, WEBHOOK_SECRET)) {
-        console.warn("Webhook validation failed - invalid secret");
-        return res.status(401).json({ error: "Invalid webhook secret" });
-      }
+    if (!WEBHOOK_SECRET && !isProduction) {
+      logWithContext("warn", "Webhook called without WEBHOOK_SECRET configured", {
+        ip: req.ip,
+        note: "This is insecure and only allowed in non-production environments",
+      });
     }
 
     // Support both formats: standard format and TradingView format
     // TradingView format: {side: "buy"/"sell", qty: "0.001", symbol: "BTCUSDT.P", price: "50000", limit_order_retry: {...}}
     // Standard format: {action: "buy", quantity: 0.001, symbol: "BTCUSDT", price: 50000, limit_order_retry: {...}}
     const action = (data.action || data.side || "").toLowerCase();
-    // Normalize symbol: TradingView sends "ETHUSDT.P" for perpetual, Bybit expects "ETHUSDT"
+
+    // Validate action
+    const actionValidation = validateAction(action);
+    if (!actionValidation.valid) {
+      return res.status(400).json({
+        error: actionValidation.error,
+      });
+    }
+
+    // Normalize and validate symbol
     let symbol = (data.symbol || "").toUpperCase();
     // Remove .P suffix if present (TradingView perpetual contract notation)
     if (symbol.endsWith(".P")) {
       symbol = symbol.replace(/\.P$/, "");
+    }
+
+    const symbolValidation = validateSymbol(symbol);
+    if (!symbolValidation.valid) {
+      return res.status(400).json({
+        error: symbolValidation.error,
+      });
     }
 
     // Process webhook requests for the same symbol sequentially to prevent race conditions
@@ -733,7 +893,11 @@ app.post("/webhook", async (req: Request, res: Response) => {
     });
   } catch (error) {
     const err = error as { message?: string };
-    console.error("Error processing webhook:", err);
+    logWithContext("error", "Error processing webhook", {
+      error: err.message,
+      stack: err instanceof Error ? err.stack : undefined,
+      ip: req.ip,
+    });
     return res.status(500).json({
       status: "error",
       message: err.message || "Internal server error",
@@ -773,20 +937,42 @@ async function processWebhookRequest(
           : data.price
         : undefined;
 
-    if (!action || !symbol) {
-      console.error(
-        `Missing required fields: action=${action}, symbol=${symbol}`
-      );
-      return {
-        status: 400,
-        body: {
-          error: "Missing required fields",
-          required:
-            action === "close"
-              ? ["action", "symbol"]
-              : ["action", "symbol", "quantity"],
-        },
-      };
+    // Validate quantity for buy/sell actions
+    if (action !== "close" && quantity !== undefined) {
+      const quantityValidation = validateQuantity(quantity);
+      if (!quantityValidation.valid) {
+        logWithContext("warn", "Invalid quantity in webhook", {
+          symbol,
+          action,
+          quantity,
+          error: quantityValidation.error,
+        });
+        return {
+          status: 400,
+          body: {
+            error: quantityValidation.error,
+          },
+        };
+      }
+    }
+
+    // Validate price if provided
+    if (price !== undefined) {
+      const priceValidation = validatePrice(price);
+      if (!priceValidation.valid) {
+        logWithContext("warn", "Invalid price in webhook", {
+          symbol,
+          action,
+          price,
+          error: priceValidation.error,
+        });
+        return {
+          status: 400,
+          body: {
+            error: priceValidation.error,
+          },
+        };
+      }
     }
 
     // Execute trade based on action
@@ -795,7 +981,7 @@ async function processWebhookRequest(
     if (action === "buy") {
       // Quantity is required for buy/sell actions
       if (quantity === undefined) {
-        console.error(`Missing required field: quantity for action=${action}`);
+        logWithContext("warn", "Missing quantity for buy action", { symbol });
         return {
           status: 400,
           body: {
@@ -821,8 +1007,10 @@ async function processWebhookRequest(
               data.limit_order_retry.enabled !== undefined
                 ? data.limit_order_retry.enabled
                 : true,
-            checkDelayMs: data.limit_order_retry.check_delay_ms,
-            priceOffset: data.limit_order_retry.price_offset,
+            checkDelayMs:
+              data.limit_order_retry.check_delay_ms || DEFAULT_RETRY_DELAY_MS,
+            priceOffset:
+              data.limit_order_retry.price_offset || DEFAULT_PRICE_OFFSET,
           }
         : undefined;
 
@@ -839,7 +1027,7 @@ async function processWebhookRequest(
     } else if (action === "sell") {
       // Quantity is required for buy/sell actions
       if (quantity === undefined) {
-        console.error(`Missing required field: quantity for action=${action}`);
+        logWithContext("warn", "Missing quantity for sell action", { symbol });
         return {
           status: 400,
           body: {
@@ -865,8 +1053,10 @@ async function processWebhookRequest(
               data.limit_order_retry.enabled !== undefined
                 ? data.limit_order_retry.enabled
                 : true,
-            checkDelayMs: data.limit_order_retry.check_delay_ms,
-            priceOffset: data.limit_order_retry.price_offset,
+            checkDelayMs:
+              data.limit_order_retry.check_delay_ms || DEFAULT_RETRY_DELAY_MS,
+            priceOffset:
+              data.limit_order_retry.price_offset || DEFAULT_PRICE_OFFSET,
           }
         : undefined;
 
@@ -883,7 +1073,7 @@ async function processWebhookRequest(
     } else if (action === "close") {
       result = await bybitClient.closePosition(symbol);
     } else {
-      console.error(`Invalid action: ${action}`);
+      logWithContext("warn", "Invalid action in webhook", { symbol, action });
       return {
         status: 400,
         body: {
@@ -893,12 +1083,11 @@ async function processWebhookRequest(
     }
 
     if (result.success) {
-      if (DEBUG) {
-        console.log(
-          "Trade executed successfully:",
-          JSON.stringify(result, null, 2)
-        );
-      }
+      logWithContext("info", "Trade executed successfully", {
+        symbol,
+        action,
+        orderId: result.orderId,
+      });
       return {
         status: 200,
         body: {
@@ -908,7 +1097,11 @@ async function processWebhookRequest(
         },
       };
     } else {
-      console.error("Trade execution failed:", result);
+      logWithContext("error", "Trade execution failed", {
+        symbol,
+        action,
+        error: result.error,
+      });
       return {
         status: 500,
         body: {
@@ -920,7 +1113,12 @@ async function processWebhookRequest(
     }
   } catch (error) {
     const err = error as { message?: string };
-    console.error("Error processing webhook:", err);
+    logWithContext("error", "Error processing webhook request", {
+      symbol,
+      action,
+      error: err.message,
+      stack: err instanceof Error ? err.stack : undefined,
+    });
     return {
       status: 500,
       body: {
@@ -938,10 +1136,11 @@ app.listen(PORT, () => {
     process.env.SERVER_URL ||
     `http://localhost:${PORT}`;
 
-  console.log(`TradingView-Bybit Bot running on port ${PORT}`);
-  console.log(
-    `Bybit Mode: ${bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION"}`
-  );
-  console.log(`Webhook endpoint: ${serverUrl}/webhook`);
-  console.log(`Swagger UI: ${serverUrl}/api-docs`);
+  logger.info("TradingView-Bybit Bot started", {
+    port: PORT,
+    mode: bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION",
+    webhookEndpoint: `${serverUrl}/webhook`,
+    swaggerUI: `${serverUrl}/api-docs`,
+    hasWebhookSecret: !!WEBHOOK_SECRET,
+  });
 });

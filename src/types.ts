@@ -79,6 +79,8 @@ export interface WebhookPayload {
   // TradingView format support
   side?: string; // "buy" or "sell" (TradingView format)
   qty?: string | number; // TradingView format for quantity
+  // Security: Webhook token for authentication (required if WEBHOOK_SECRET is set)
+  webhook_token?: string; // Token to authenticate webhook requests
   // Limit order retry options (snake_case for webhook compatibility)
   limit_order_retry?: {
     enabled?: boolean;
