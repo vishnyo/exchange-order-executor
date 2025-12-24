@@ -28,13 +28,10 @@ import {
   QUEUE_MAX_AGE_MS,
   DEFAULT_RETRY_DELAY_MS,
   DEFAULT_PRICE_OFFSET,
-  DUPLICATE_ORDER_WINDOW_MS,
   PENDING_ORDER_CHECK_TIMEOUT_MS,
   WAIT_FOR_ORDER_COMPLETION,
   ORDER_COMPLETION_CHECK_INTERVAL_MS,
   ORDER_COMPLETION_MAX_WAIT_MS,
-  ALLOW_CLOSE_AND_ENTRY_PAIR,
-  CLOSE_ENTRY_PAIR_WINDOW_MS,
 } from "./constants";
 
 // Determine which .env file to load
@@ -152,20 +149,6 @@ interface QueuedRequest {
 const symbolQueues: Map<string, QueuedRequest[]> = new Map();
 const symbolLocks: Map<string, boolean> = new Map();
 
-// Track recent orders to prevent duplicates (same symbol + action within time window)
-interface RecentOrder {
-  symbol: string;
-  action: string;
-  timestamp: number;
-  orderId?: string;
-}
-
-const recentOrders: RecentOrder[] = [];
-
-// Lock for duplicate detection to prevent race conditions
-// Uses Promise-based queue to ensure atomic check-and-record
-const duplicateCheckQueues = new Map<string, Array<() => void>>();
-
 // Track pending orders per symbol (orders that are placed but not yet filled)
 interface PendingOrder {
   symbol: string;
@@ -191,13 +174,6 @@ setInterval(() => {
       symbolQueues.set(symbol, filtered);
     }
   }
-
-  // Cleanup old recent orders (older than duplicate window)
-  const recentOrdersFiltered = recentOrders.filter(
-    (order) => now - order.timestamp < DUPLICATE_ORDER_WINDOW_MS * 2
-  );
-  recentOrders.length = 0;
-  recentOrders.push(...recentOrdersFiltered);
 
   // Cleanup old pending orders (older than max wait time)
   for (const [symbol, pending] of pendingOrders.entries()) {
@@ -412,33 +388,6 @@ function removePendingOrder(symbol: string, orderId: string): void {
     pendingOrders.delete(symbol);
   } else {
     pendingOrders.set(symbol, filtered);
-  }
-}
-
-/**
- * Record a recent order to prevent duplicates
- * @param symbol - Trading symbol
- * @param action - Order action
- * @param orderId - Optional order ID
- */
-function recordRecentOrder(
-  symbol: string,
-  action: string,
-  orderId?: string
-): void {
-  recentOrders.push({
-    symbol,
-    action,
-    timestamp: Date.now(),
-    orderId,
-  });
-
-  // Keep only recent orders (cleanup happens in interval)
-  if (recentOrders.length > 1000) {
-    const cutoff = Date.now() - DUPLICATE_ORDER_WINDOW_MS * 2;
-    const filtered = recentOrders.filter((order) => order.timestamp > cutoff);
-    recentOrders.length = 0;
-    recentOrders.push(...filtered);
   }
 }
 
@@ -1104,81 +1053,6 @@ app.post(
         });
       }
 
-      // Check for duplicate orders (same symbol + action within time window)
-      // Exception: Allow close + entry pair (close position then open new position)
-      // Use a simple mutex per symbol+action to ensure atomic check-and-record
-      const duplicateKey = `${symbol}-${action}`;
-      const now = Date.now();
-
-      // Wait for our turn in the queue (ensures atomic check-and-record)
-      await new Promise<void>((resolve) => {
-        let queue = duplicateCheckQueues.get(duplicateKey);
-        if (!queue) {
-          queue = [];
-          duplicateCheckQueues.set(duplicateKey, queue);
-        }
-        queue.push(resolve);
-
-        // If we're first in queue, proceed immediately
-        if (queue.length === 1) {
-          resolve();
-        }
-      });
-
-      try {
-        // Check for duplicates BEFORE recording this order
-        const isDuplicate = recentOrders.some((order) => {
-          if (order.symbol !== symbol) return false;
-          if (now - order.timestamp >= DUPLICATE_ORDER_WINDOW_MS) return false;
-
-          // Allow close + entry pair (close then buy/sell, or buy/sell then close)
-          if (ALLOW_CLOSE_AND_ENTRY_PAIR) {
-            const isCloseEntryPair =
-              (order.action === "close" &&
-                (action === "buy" || action === "sell")) ||
-              ((order.action === "buy" || order.action === "sell") &&
-                action === "close");
-            if (
-              isCloseEntryPair &&
-              now - order.timestamp < CLOSE_ENTRY_PAIR_WINDOW_MS
-            ) {
-              return false; // Allow this pair
-            }
-          }
-
-          // Same action = duplicate
-          return order.action === action;
-        });
-
-        if (isDuplicate) {
-          logWithContext("warn", "Duplicate order detected and ignored", {
-            symbol,
-            action,
-            note: `Same order received within ${DUPLICATE_ORDER_WINDOW_MS}ms window`,
-          });
-
-          return res.status(200).json({
-            status: "ignored",
-            message: "Duplicate order ignored",
-            reason: `Same order (${symbol} ${action}) received within ${DUPLICATE_ORDER_WINDOW_MS}ms. This prevents duplicate orders from candle close signals.`,
-          });
-        }
-
-        // Record this order AFTER checking (to prevent it from being a duplicate for future orders)
-        recordRecentOrder(symbol, action);
-      } finally {
-        // Release next in queue
-        const queue = duplicateCheckQueues.get(duplicateKey);
-        if (queue && queue.length > 0) {
-          queue.shift(); // Remove ourselves (the completed request)
-          if (queue.length > 0) {
-            queue[0](); // Release next waiting request
-          } else {
-            duplicateCheckQueues.delete(duplicateKey);
-          }
-        }
-      }
-
       // Check for pending orders before processing new order
       // Always check, even for close orders, to ensure previous orders are filled
       // This ensures close+entry pairs complete before next candle signals
@@ -1224,7 +1098,6 @@ app.post(
 
       // Process webhook requests for the same symbol sequentially to prevent race conditions
       // This ensures that if two sell events arrive together, they are processed one at a time
-      // Note: Duplicate check already happened above, so this queue processes valid orders
       const result = await processSymbolRequest(symbol, async () => {
         return await processWebhookRequest(data, action, symbol);
       });
@@ -1420,15 +1293,8 @@ async function processWebhookRequest(
         limitOrderRetry,
       });
 
-      // Track order if successful (order already recorded in duplicate check, just update with orderId)
+      // Track order if successful
       if (result.success && result.orderId) {
-        // Update the recent order with orderId if we can find it
-        const recentOrder = recentOrders.find(
-          (o) => o.symbol === symbol && o.action === action && !o.orderId
-        );
-        if (recentOrder) {
-          recentOrder.orderId = result.orderId;
-        }
         trackPendingOrder(symbol, result.orderId, "Sell");
 
         // If waiting for order completion, wait for it to be filled
@@ -1463,15 +1329,8 @@ async function processWebhookRequest(
     } else if (action === "close") {
       result = await bybitClient.closePosition(symbol);
 
-      // Track close order if successful (order already recorded in duplicate check, just update with orderId)
+      // Track close order if successful
       if (result.success && result.orderId) {
-        // Update the recent order with orderId if we can find it
-        const recentOrder = recentOrders.find(
-          (o) => o.symbol === symbol && o.action === action && !o.orderId
-        );
-        if (recentOrder) {
-          recentOrder.orderId = result.orderId;
-        }
         trackPendingOrder(symbol, result.orderId, "Sell"); // Close uses opposite side
 
         // Wait for close order to complete
