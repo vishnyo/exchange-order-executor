@@ -129,6 +129,93 @@ export function getSwaggerDefinition() {
                 "Webhook authentication token (required if WEBHOOK_SECRET is set in environment). Include this in your TradingView webhook payload for security.",
               example: "your_webhook_secret_here",
             },
+            // TradingView placeholders (all optional, automatically parsed from TradingView alerts)
+            // Reference: https://www.tradingview.com/support/solutions/43000531021-how-to-use-a-variable-value-in-alert/
+            ticker: {
+              type: "string",
+              description: "{{ticker}} - Ticker symbol from TradingView alert",
+              example: "BTCUSDT",
+            },
+            exchange: {
+              type: "string",
+              description:
+                "{{exchange}} - Exchange name from TradingView alert",
+              example: "BYBIT",
+            },
+            close: {
+              type: "number",
+              description: "{{close}} - Close price from TradingView alert",
+              example: 50000,
+            },
+            open: {
+              type: "number",
+              description: "{{open}} - Open price from TradingView alert",
+              example: 49900,
+            },
+            high: {
+              type: "number",
+              description: "{{high}} - High price from TradingView alert",
+              example: 50100,
+            },
+            low: {
+              type: "number",
+              description: "{{low}} - Low price from TradingView alert",
+              example: 49800,
+            },
+            volume: {
+              type: "number",
+              description: "{{volume}} - Volume from TradingView alert",
+              example: 1234.56,
+            },
+            time: {
+              type: "string",
+              description: "{{time}} - Bar time in UTC (yyyy-MM-ddTHH:mm:ssZ)",
+              example: "2024-01-15T10:30:00Z",
+            },
+            timenow: {
+              type: "string",
+              description:
+                "{{timenow}} - Alert fire time in UTC (yyyy-MM-ddTHH:mm:ssZ)",
+              example: "2024-01-15T10:30:00Z",
+            },
+            interval: {
+              type: "string",
+              description: "{{interval}} - Chart timeframe/resolution",
+              example: "15",
+            },
+            "syminfo.currency": {
+              type: "string",
+              description: "{{syminfo.currency}} - Currency code",
+              example: "USD",
+            },
+            "syminfo.basecurrency": {
+              type: "string",
+              description:
+                "{{syminfo.basecurrency}} - Base currency for currency pairs",
+              example: "BTC",
+            },
+            // Strategy placeholders (only available in strategy alerts)
+            "strategy.order.action": {
+              type: "string",
+              description:
+                "{{strategy.order.action}} - Order action ('buy' or 'sell')",
+              example: "buy",
+            },
+            "strategy.order.contracts": {
+              type: "string",
+              description: "{{strategy.order.contracts}} - Number of contracts",
+              example: "0.001",
+            },
+            "strategy.order.price": {
+              type: "number",
+              description: "{{strategy.order.price}} - Execution price",
+              example: 50000,
+            },
+            "strategy.position_size": {
+              type: "number",
+              description: "{{strategy.position_size}} - Current position size",
+              example: 0.1,
+            },
             limit_order_retry: {
               type: "object",
               description:

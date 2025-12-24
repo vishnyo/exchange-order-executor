@@ -86,7 +86,11 @@ A Node.js/TypeScript webhook bot that receives trading signals from TradingView 
    - Production: `https://your-domain.com/webhook` (or `http://your-server-ip:PORT/webhook`)
    - Make sure to use the actual server URL, not `localhost`
 3. **IMPORTANT**: Set `WEBHOOK_SECRET` in your `.env` file to secure your endpoint
-4. Use the following JSON format in the webhook message:
+4. Use one of the ready-to-use templates from [TRADINGVIEW_TEMPLATES.md](./TRADINGVIEW_TEMPLATES.md) or use the following JSON format in the webhook message
+
+**Tip**: You can use [TradingView alert placeholders](https://www.tradingview.com/support/solutions/43000531021-how-to-use-a-variable-value-in-alert/) like `{{ticker}}`, `{{close}}`, `{{strategy.order.action}}`, etc. TradingView will automatically replace them with actual values before sending the webhook.
+
+**📋 Quick Start**: See [TRADINGVIEW_TEMPLATES.md](./TRADINGVIEW_TEMPLATES.md) for ready-to-use templates you can copy and paste!
 
 ### Buy Order (Market)
 
@@ -165,18 +169,101 @@ Or using standard format:
 
 ## Webhook Payload Fields
 
+### Required Fields
+
 - **symbol** (required): Trading pair symbol (e.g., `"BTCUSDT"`, `"ETHUSDT"`)
 - **side** or **action** (required): `"buy"`, `"sell"`, or `"close"`
 - **qty** or **quantity** (required for buy/sell): Order quantity
+- **webhook_token** (required if `WEBHOOK_SECRET` is set): Authentication token matching your `WEBHOOK_SECRET` value
+
+### Optional Trading Fields
+
 - **price** (optional, required for Limit orders): Limit price
 - **order_type** (optional): `"Market"` (default) or `"Limit"` (auto-detected if price is provided)
 - **stop_loss** (optional): Stop loss price
 - **take_profit** (optional): Take profit price
-- **webhook_token** (required if `WEBHOOK_SECRET` is set): Authentication token matching your `WEBHOOK_SECRET` value
 - **limit_order_retry** (optional): Configuration for limit order retry logic
   - **enabled** (boolean): Enable retry logic (default: true)
   - **check_delay_ms** (number): Delay before checking if order filled (default: 5000ms)
   - **price_offset** (number): Price offset as percentage (default: 0.0001 = 0.01%)
+
+## TradingView Alert Placeholders
+
+The bot supports all TradingView alert placeholders. You can use these in your webhook JSON payload. Reference: [TradingView Alert Variables](https://www.tradingview.com/support/solutions/43000531021-how-to-use-a-variable-value-in-alert/)
+
+### Basic Price & Symbol Data
+
+- `{{ticker}}` - Ticker symbol (AAPL, BTCUSD, etc.) → Maps to `ticker` or `symbol`
+- `{{exchange}}` - Exchange name (NASDAQ, NYSE, CME, etc.) → Maps to `exchange`
+- `{{close}}` - Close price of the bar → Maps to `close` or `price`
+- `{{open}}` - Open price of the bar → Maps to `open`
+- `{{high}}` - High price of the bar → Maps to `high`
+- `{{low}}` - Low price of the bar → Maps to `low`
+- `{{volume}}` - Volume of the bar → Maps to `volume`
+- `{{time}}` - Time of the bar in UTC (yyyy-MM-ddTHH:mm:ssZ) → Maps to `time`
+- `{{timenow}}` - Current alert fire time (yyyy-MM-ddTHH:mm:ssZ) → Maps to `timenow`
+- `{{interval}}` - Chart timeframe/resolution → Maps to `interval`
+
+### Symbol Information
+
+- `{{syminfo.currency}}` - Currency code ("EUR", "USD", etc.) → Maps to `syminfo.currency`
+- `{{syminfo.basecurrency}}` - Base currency for currency pairs → Maps to `syminfo.basecurrency`
+
+### Indicator Plot Values
+
+- `{{plot_0}}` through `{{plot_19}}` - Indicator output series (up to 20 plots) → Maps to `plot_0` through `plot_19`
+
+**Example:**
+```json
+{
+  "symbol": "{{ticker}}",
+  "action": "buy",
+  "quantity": "{{plot_0}}",
+  "price": "{{close}}",
+  "webhook_token": "your_secret"
+}
+```
+
+### Strategy Placeholders (Strategy Alerts Only)
+
+These placeholders are only available when creating alerts on TradingView strategies:
+
+- `{{strategy.position_size}}` - Current position size → Maps to `strategy.position_size`
+- `{{strategy.order.action}}` - Order action ("buy" or "sell") → Maps to `strategy.order.action` or `side`
+- `{{strategy.order.contracts}}` - Number of contracts → Maps to `strategy.order.contracts` or `qty`
+- `{{strategy.order.price}}` - Execution price → Maps to `strategy.order.price` or `price`
+- `{{strategy.order.id}}` - Order ID → Maps to `strategy.order.id`
+- `{{strategy.order.comment}}` - Order comment → Maps to `strategy.order.comment`
+- `{{strategy.order.alert_message}}` - Alert message from Pine code → Maps to `strategy.order.alert_message`
+- `{{strategy.market_position}}` - Current position ("long", "flat", "short") → Maps to `strategy.market_position`
+- `{{strategy.market_position_size}}` - Absolute position size → Maps to `strategy.market_position_size`
+- `{{strategy.prev_market_position}}` - Previous position → Maps to `strategy.prev_market_position`
+- `{{strategy.prev_market_position_size}}` - Previous absolute position size → Maps to `strategy.prev_market_position_size`
+
+**Example Strategy Alert:**
+```json
+{
+  "symbol": "{{ticker}}",
+  "side": "{{strategy.order.action}}",
+  "qty": "{{strategy.order.contracts}}",
+  "price": "{{strategy.order.price}}",
+  "webhook_token": "your_secret"
+}
+```
+
+### Using TradingView Placeholders
+
+All TradingView placeholders are automatically parsed and available in the webhook payload. The bot will:
+
+1. **Parse placeholders**: TradingView replaces placeholders with actual values before sending
+2. **Map to fields**: Common placeholders are automatically mapped:
+   - `{{ticker}}` → `symbol`
+   - `{{strategy.order.action}}` → `side` or `action`
+   - `{{strategy.order.contracts}}` → `qty` or `quantity`
+   - `{{close}}` → `price` (if provided)
+3. **Preserve all data**: All placeholder values are preserved in the payload for logging/debugging
+
+**Note**: TradingView placeholders are replaced with actual values by TradingView before the webhook is sent. You'll receive the actual values, not the placeholder strings.
 
 ## API Endpoints
 

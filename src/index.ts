@@ -28,6 +28,13 @@ import {
   QUEUE_MAX_AGE_MS,
   DEFAULT_RETRY_DELAY_MS,
   DEFAULT_PRICE_OFFSET,
+  DUPLICATE_ORDER_WINDOW_MS,
+  PENDING_ORDER_CHECK_TIMEOUT_MS,
+  WAIT_FOR_ORDER_COMPLETION,
+  ORDER_COMPLETION_CHECK_INTERVAL_MS,
+  ORDER_COMPLETION_MAX_WAIT_MS,
+  ALLOW_CLOSE_AND_ENTRY_PAIR,
+  CLOSE_ENTRY_PAIR_WINDOW_MS,
 } from "./constants";
 
 // Determine which .env file to load
@@ -43,7 +50,9 @@ const envPath = resolve(process.cwd(), ENV_FILE);
 const envLoaded = dotenv.config({ path: envPath, override: true });
 
 if (envLoaded.error) {
-  logger.warn(`Warning: Could not load ${ENV_FILE}: ${envLoaded.error.message}`);
+  logger.warn(
+    `Warning: Could not load ${ENV_FILE}: ${envLoaded.error.message}`
+  );
 } else {
   logger.info(`Loaded environment from: ${ENV_FILE}`);
   // Log which environment is active
@@ -143,17 +152,62 @@ interface QueuedRequest {
 const symbolQueues: Map<string, QueuedRequest[]> = new Map();
 const symbolLocks: Map<string, boolean> = new Map();
 
+// Track recent orders to prevent duplicates (same symbol + action within time window)
+interface RecentOrder {
+  symbol: string;
+  action: string;
+  timestamp: number;
+  orderId?: string;
+}
+
+const recentOrders: RecentOrder[] = [];
+
+// Lock for duplicate detection to prevent race conditions
+// Uses Promise-based queue to ensure atomic check-and-record
+const duplicateCheckQueues = new Map<string, Array<() => void>>();
+
+// Track pending orders per symbol (orders that are placed but not yet filled)
+interface PendingOrder {
+  symbol: string;
+  orderId: string;
+  side: "Buy" | "Sell";
+  timestamp: number;
+}
+
+const pendingOrders: Map<string, PendingOrder[]> = new Map();
+
 // Cleanup old queues periodically to prevent memory leaks
 setInterval(() => {
   const now = Date.now();
   for (const [symbol, queue] of symbolQueues.entries()) {
     // Remove requests older than QUEUE_MAX_AGE_MS
-    const filtered = queue.filter((req) => now - req.timestamp < QUEUE_MAX_AGE_MS);
+    const filtered = queue.filter(
+      (req) => now - req.timestamp < QUEUE_MAX_AGE_MS
+    );
     if (filtered.length === 0) {
       symbolQueues.delete(symbol);
       symbolLocks.delete(symbol);
     } else {
       symbolQueues.set(symbol, filtered);
+    }
+  }
+
+  // Cleanup old recent orders (older than duplicate window)
+  const recentOrdersFiltered = recentOrders.filter(
+    (order) => now - order.timestamp < DUPLICATE_ORDER_WINDOW_MS * 2
+  );
+  recentOrders.length = 0;
+  recentOrders.push(...recentOrdersFiltered);
+
+  // Cleanup old pending orders (older than max wait time)
+  for (const [symbol, pending] of pendingOrders.entries()) {
+    const filtered = pending.filter(
+      (order) => now - order.timestamp < ORDER_COMPLETION_MAX_WAIT_MS
+    );
+    if (filtered.length === 0) {
+      pendingOrders.delete(symbol);
+    } else {
+      pendingOrders.set(symbol, filtered);
     }
   }
 }, QUEUE_CLEANUP_INTERVAL_MS);
@@ -207,7 +261,9 @@ async function processNextInQueue(symbol: string): Promise<void> {
     // Add timeout to handler
     const timeoutPromise = new Promise((_, timeoutReject) => {
       setTimeout(() => {
-        timeoutReject(new Error(`Request timeout after ${REQUEST_TIMEOUT_MS}ms`));
+        timeoutReject(
+          new Error(`Request timeout after ${REQUEST_TIMEOUT_MS}ms`)
+        );
       }, REQUEST_TIMEOUT_MS);
     });
 
@@ -224,6 +280,165 @@ async function processNextInQueue(symbol: string): Promise<void> {
     symbolLocks.set(symbol, false);
     // Process next request in queue
     setImmediate(() => processNextInQueue(symbol));
+  }
+}
+
+/**
+ * Check if there are pending orders for a symbol
+ * @param symbol - Trading symbol
+ * @param action - Order action (buy/sell)
+ * @returns true if there are pending orders, false otherwise
+ */
+async function checkPendingOrders(
+  symbol: string,
+  action: string
+): Promise<boolean> {
+  const pending = pendingOrders.get(symbol) || [];
+  if (pending.length === 0) {
+    return false;
+  }
+
+  // Check for open orders via Bybit API
+  try {
+    const openOrdersResult = await bybitClient.getOpenOrders(symbol);
+    if (openOrdersResult && openOrdersResult.retCode === 0) {
+      const orderList =
+        (openOrdersResult.result as { list?: unknown[] })?.list || [];
+      return orderList.length > 0;
+    }
+  } catch (error) {
+    logWithContext("warn", "Failed to check open orders", {
+      symbol,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  // If we can't check, assume there might be pending orders if we have them tracked
+  return pending.length > 0;
+}
+
+/**
+ * Wait for pending orders to be cleared (filled or cancelled)
+ * @param symbol - Trading symbol
+ * @param timeoutMs - Maximum time to wait
+ * @returns true if pending orders cleared, false if timeout
+ */
+async function waitForPendingOrdersCleared(
+  symbol: string,
+  timeoutMs: number
+): Promise<boolean> {
+  const startTime = Date.now();
+
+  while (Date.now() - startTime < timeoutMs) {
+    const hasPending = await checkPendingOrders(symbol, "");
+    if (!hasPending) {
+      logWithContext("info", "All pending orders cleared", {
+        symbol,
+        waitTime: Date.now() - startTime,
+      });
+      return true;
+    }
+
+    // Check individual pending orders and remove filled ones
+    const pending = pendingOrders.get(symbol) || [];
+    for (const pendingOrder of pending) {
+      try {
+        const orderStatus = await bybitClient.getOrderStatus(
+          pendingOrder.orderId,
+          symbol
+        );
+        if (orderStatus.filled) {
+          removePendingOrder(symbol, pendingOrder.orderId);
+          logWithContext("info", "Pending order filled and removed", {
+            symbol,
+            orderId: pendingOrder.orderId,
+            side: pendingOrder.side,
+          });
+        }
+      } catch (error) {
+        // If we can't check, continue
+        logWithContext("debug", "Could not check pending order status", {
+          symbol,
+          orderId: pendingOrder.orderId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    // Wait before checking again
+    await new Promise((resolve) =>
+      setTimeout(resolve, ORDER_COMPLETION_CHECK_INTERVAL_MS)
+    );
+  }
+
+  logWithContext("warn", "Timeout waiting for pending orders to clear", {
+    symbol,
+    timeout: timeoutMs,
+    remainingPending: pendingOrders.get(symbol)?.length || 0,
+  });
+  return false;
+}
+
+/**
+ * Track an order as pending
+ * @param symbol - Trading symbol
+ * @param orderId - Order ID
+ * @param side - Order side (Buy/Sell)
+ */
+function trackPendingOrder(
+  symbol: string,
+  orderId: string,
+  side: "Buy" | "Sell"
+): void {
+  const pending = pendingOrders.get(symbol) || [];
+  pending.push({
+    symbol,
+    orderId,
+    side,
+    timestamp: Date.now(),
+  });
+  pendingOrders.set(symbol, pending);
+}
+
+/**
+ * Remove a pending order (when filled or cancelled)
+ * @param symbol - Trading symbol
+ * @param orderId - Order ID to remove
+ */
+function removePendingOrder(symbol: string, orderId: string): void {
+  const pending = pendingOrders.get(symbol) || [];
+  const filtered = pending.filter((order) => order.orderId !== orderId);
+  if (filtered.length === 0) {
+    pendingOrders.delete(symbol);
+  } else {
+    pendingOrders.set(symbol, filtered);
+  }
+}
+
+/**
+ * Record a recent order to prevent duplicates
+ * @param symbol - Trading symbol
+ * @param action - Order action
+ * @param orderId - Optional order ID
+ */
+function recordRecentOrder(
+  symbol: string,
+  action: string,
+  orderId?: string
+): void {
+  recentOrders.push({
+    symbol,
+    action,
+    timestamp: Date.now(),
+    orderId,
+  });
+
+  // Keep only recent orders (cleanup happens in interval)
+  if (recentOrders.length > 1000) {
+    const cutoff = Date.now() - DUPLICATE_ORDER_WINDOW_MS * 2;
+    const filtered = recentOrders.filter((order) => order.timestamp > cutoff);
+    recentOrders.length = 0;
+    recentOrders.push(...filtered);
   }
 }
 
@@ -269,95 +484,99 @@ app.get("/health", generalRateLimiter, (req: Request, res: Response) => {
  *       500:
  *         description: Connection failed
  */
-app.get("/verify/bybit", generalRateLimiter, async (req: Request, res: Response) => {
-  try {
-    // Check if API keys are configured
-    if (!apiKey || !apiSecret) {
+app.get(
+  "/verify/bybit",
+  generalRateLimiter,
+  async (req: Request, res: Response) => {
+    try {
+      // Check if API keys are configured
+      if (!apiKey || !apiSecret) {
+        const response: VerifyBybitErrorResponse = {
+          success: false,
+          message: "Bybit API credentials not configured",
+          connected: false,
+          authenticated: false,
+          mode: isDemoTrading ? "DEMO_TRADING" : "PRODUCTION",
+          demoTrading: isDemoTrading,
+          error: `Please set BYBIT_API_KEY and BYBIT_API_SECRET in your ${ENV_FILE} file`,
+          envFile: ENV_FILE,
+        };
+        return res.status(401).json(response);
+      }
+
+      // Test public endpoint (server time)
+      const serverTime = await bybitClient.getServerTime();
+      const connected = serverTime.retCode === 0;
+
+      if (!connected) {
+        const response: VerifyBybitErrorResponse = {
+          success: false,
+          message: "Failed to connect to Bybit API",
+          connected: false,
+          authenticated: false,
+          mode: bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION",
+          demoTrading: bybitClient.isDemoTrading(),
+          error: serverTime.retMsg || "Connection failed",
+        };
+        return res.status(500).json(response);
+      }
+
+      // Test authenticated endpoint (account balance)
+      const balance = await bybitClient.getAccountBalance();
+      const authenticated = balance.retCode === 0;
+
+      if (authenticated) {
+        const response: VerifyBybitSuccessResponse = {
+          success: true,
+          message: "Bybit connection verified",
+          connected: true,
+          authenticated: true,
+          mode: bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION",
+          demoTrading: bybitClient.isDemoTrading(),
+          serverTime: serverTime.result as {
+            timeSecond: string;
+            timeNano: string;
+          },
+          balance: balance.result as { list: Array<Record<string, unknown>> },
+        };
+        return res.json(response);
+      } else {
+        const response: VerifyBybitErrorResponse = {
+          success: false,
+          message: "Bybit authentication failed",
+          connected: true,
+          authenticated: false,
+          mode: bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION",
+          demoTrading: bybitClient.isDemoTrading(),
+          error: balance.retMsg || "Authentication failed",
+          troubleshooting: {
+            checkApiKeys: "Verify your API keys are correct",
+            checkPermissions: "Ensure API key has Read-Write permissions",
+            checkMode: `Currently using ${
+              bybitClient.isDemoTrading() ? "demo trading" : "production"
+            } - ensure keys match`,
+            checkIP:
+              "If IP restriction is enabled, ensure your IP is whitelisted",
+          },
+        };
+        return res.status(401).json(response);
+      }
+    } catch (error) {
+      const err = error as { message?: string; response?: { data?: unknown } };
       const response: VerifyBybitErrorResponse = {
         success: false,
-        message: "Bybit API credentials not configured",
-        connected: false,
-        authenticated: false,
-        mode: isDemoTrading ? "DEMO_TRADING" : "PRODUCTION",
-        demoTrading: isDemoTrading,
-        error: `Please set BYBIT_API_KEY and BYBIT_API_SECRET in your ${ENV_FILE} file`,
-        envFile: ENV_FILE,
-      };
-      return res.status(401).json(response);
-    }
-
-    // Test public endpoint (server time)
-    const serverTime = await bybitClient.getServerTime();
-    const connected = serverTime.retCode === 0;
-
-    if (!connected) {
-      const response: VerifyBybitErrorResponse = {
-        success: false,
-        message: "Failed to connect to Bybit API",
+        message: "Failed to verify Bybit connection",
         connected: false,
         authenticated: false,
         mode: bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION",
         demoTrading: bybitClient.isDemoTrading(),
-        error: serverTime.retMsg || "Connection failed",
+        error: err.message || "Unknown error",
+        details: err.response?.data || error,
       };
       return res.status(500).json(response);
     }
-
-    // Test authenticated endpoint (account balance)
-    const balance = await bybitClient.getAccountBalance();
-    const authenticated = balance.retCode === 0;
-
-    if (authenticated) {
-      const response: VerifyBybitSuccessResponse = {
-        success: true,
-        message: "Bybit connection verified",
-        connected: true,
-        authenticated: true,
-        mode: bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION",
-        demoTrading: bybitClient.isDemoTrading(),
-        serverTime: serverTime.result as {
-          timeSecond: string;
-          timeNano: string;
-        },
-        balance: balance.result as { list: Array<Record<string, unknown>> },
-      };
-      return res.json(response);
-    } else {
-      const response: VerifyBybitErrorResponse = {
-        success: false,
-        message: "Bybit authentication failed",
-        connected: true,
-        authenticated: false,
-        mode: bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION",
-        demoTrading: bybitClient.isDemoTrading(),
-        error: balance.retMsg || "Authentication failed",
-        troubleshooting: {
-          checkApiKeys: "Verify your API keys are correct",
-          checkPermissions: "Ensure API key has Read-Write permissions",
-          checkMode: `Currently using ${
-            bybitClient.isDemoTrading() ? "demo trading" : "production"
-          } - ensure keys match`,
-          checkIP:
-            "If IP restriction is enabled, ensure your IP is whitelisted",
-        },
-      };
-      return res.status(401).json(response);
-    }
-  } catch (error) {
-    const err = error as { message?: string; response?: { data?: unknown } };
-    const response: VerifyBybitErrorResponse = {
-      success: false,
-      message: "Failed to verify Bybit connection",
-      connected: false,
-      authenticated: false,
-      mode: bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION",
-      demoTrading: bybitClient.isDemoTrading(),
-      error: err.message || "Unknown error",
-      details: err.response?.data || error,
-    };
-    return res.status(500).json(response);
   }
-});
+);
 
 /**
  * Shared function to execute a trade order (buy or sell)
@@ -427,8 +646,7 @@ async function executeTradeOrder(
               ? req.body.limit_order_retry.enabled
               : true,
           checkDelayMs:
-            req.body.limit_order_retry.check_delay_ms ||
-            DEFAULT_RETRY_DELAY_MS,
+            req.body.limit_order_retry.check_delay_ms || DEFAULT_RETRY_DELAY_MS,
           priceOffset:
             req.body.limit_order_retry.price_offset || DEFAULT_PRICE_OFFSET,
         }
@@ -624,66 +842,70 @@ app.post("/trade/sell", generalRateLimiter, (req: Request, res: Response) => {
  *       500:
  *         description: Failed to close position
  */
-app.post("/trade/close", generalRateLimiter, async (req: Request, res: Response) => {
-  try {
-    const { symbol } = req.body;
+app.post(
+  "/trade/close",
+  generalRateLimiter,
+  async (req: Request, res: Response) => {
+    try {
+      const { symbol } = req.body;
 
-    if (!symbol) {
-      return res.status(400).json({
-        status: "error",
-        message: "Missing required field",
-        error: "symbol is required",
-      });
-    }
+      if (!symbol) {
+        return res.status(400).json({
+          status: "error",
+          message: "Missing required field",
+          error: "symbol is required",
+        });
+      }
 
-    const normalizedSymbol = symbol.toUpperCase();
-    const symbolValidation = validateSymbol(normalizedSymbol);
-    if (!symbolValidation.valid) {
-      return res.status(400).json({
-        status: "error",
-        message: "Invalid symbol",
-        error: symbolValidation.error,
-      });
-    }
+      const normalizedSymbol = symbol.toUpperCase();
+      const symbolValidation = validateSymbol(normalizedSymbol);
+      if (!symbolValidation.valid) {
+        return res.status(400).json({
+          status: "error",
+          message: "Invalid symbol",
+          error: symbolValidation.error,
+        });
+      }
 
-    logWithContext("info", "Closing position", { symbol: normalizedSymbol });
+      logWithContext("info", "Closing position", { symbol: normalizedSymbol });
 
-    const result = await bybitClient.closePosition(normalizedSymbol);
+      const result = await bybitClient.closePosition(normalizedSymbol);
 
-    if (result.success) {
-      logWithContext("info", "Position closed successfully", {
-        symbol: normalizedSymbol,
-        orderId: result.orderId,
-      });
-      return res.json({
-        status: "success",
-        message: "close order executed",
-        result,
-      });
-    } else {
-      logWithContext("error", "Failed to close position", {
-        symbol: normalizedSymbol,
-        error: result.error,
+      if (result.success) {
+        logWithContext("info", "Position closed successfully", {
+          symbol: normalizedSymbol,
+          orderId: result.orderId,
+        });
+        return res.json({
+          status: "success",
+          message: "close order executed",
+          result,
+        });
+      } else {
+        logWithContext("error", "Failed to close position", {
+          symbol: normalizedSymbol,
+          error: result.error,
+        });
+        return res.status(500).json({
+          status: "error",
+          message: "Failed to close position",
+          error: result.error,
+          result,
+        });
+      }
+    } catch (error) {
+      const err = error as { message?: string };
+      logWithContext("error", "Error closing position", {
+        error: err.message,
+        stack: err instanceof Error ? err.stack : undefined,
       });
       return res.status(500).json({
         status: "error",
-        message: "Failed to close position",
-        error: result.error,
-        result,
+        message: err.message || "Internal server error",
       });
     }
-  } catch (error) {
-    const err = error as { message?: string };
-    logWithContext("error", "Error closing position", {
-      error: err.message,
-      stack: err instanceof Error ? err.stack : undefined,
-    });
-    return res.status(500).json({
-      status: "error",
-      message: err.message || "Internal server error",
-    });
   }
-});
+);
 
 /**
  * @swagger
@@ -809,101 +1031,228 @@ app.post("/trade/close", generalRateLimiter, async (req: Request, res: Response)
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  */
-app.post("/webhook", webhookRateLimiter, async (req: Request, res: Response) => {
-  try {
-    const data = req.body as WebhookPayload;
+app.post(
+  "/webhook",
+  webhookRateLimiter,
+  async (req: Request, res: Response) => {
+    try {
+      const data = req.body as WebhookPayload;
 
-    if (!data) {
-      logWithContext("warn", "Received empty webhook payload", {
+      if (!data) {
+        logWithContext("warn", "Received empty webhook payload", {
+          ip: req.ip,
+        });
+        return res.status(400).json({ error: "No data received" });
+      }
+
+      logWithContext("debug", "Received webhook request", {
+        hasData: !!data,
         ip: req.ip,
       });
-      return res.status(400).json({ error: "No data received" });
-    }
 
-    logWithContext("debug", "Received webhook request", {
-      hasData: !!data,
-      ip: req.ip,
-    });
+      // Validate webhook secret (required for security)
+      // Supports two methods:
+      // 1. Token in body: Include "webhook_token": "your_secret" in the JSON payload (TradingView compatible)
+      // 2. HMAC signature: Include X-Signature or X-Webhook-Signature header (for other webhook sources)
+      const allowMissingSecret = !isProduction && isDemoTrading;
+      if (!validateWebhook(req, WEBHOOK_SECRET, allowMissingSecret)) {
+        logWithContext("warn", "Webhook validation failed", {
+          ip: req.ip,
+          hasSecret: !!WEBHOOK_SECRET,
+        });
+        return res.status(401).json({
+          error: "Invalid webhook secret",
+          hint: "Include 'webhook_token' in your request body or provide HMAC signature in headers",
+        });
+      }
 
-    // Validate webhook secret (required for security)
-    // Supports two methods:
-    // 1. Token in body: Include "webhook_token": "your_secret" in the JSON payload (TradingView compatible)
-    // 2. HMAC signature: Include X-Signature or X-Webhook-Signature header (for other webhook sources)
-    const allowMissingSecret = !isProduction && isDemoTrading;
-    if (!validateWebhook(req, WEBHOOK_SECRET, allowMissingSecret)) {
-      logWithContext("warn", "Webhook validation failed", {
+      if (!WEBHOOK_SECRET && !isProduction) {
+        logWithContext(
+          "warn",
+          "Webhook called without WEBHOOK_SECRET configured",
+          {
+            ip: req.ip,
+            note: "This is insecure and only allowed in non-production environments",
+          }
+        );
+      }
+
+      // Support both formats: standard format and TradingView format
+      // TradingView format: {side: "buy"/"sell", qty: "0.001", symbol: "BTCUSDT.P", price: "50000", limit_order_retry: {...}}
+      // Standard format: {action: "buy", quantity: 0.001, symbol: "BTCUSDT", price: 50000, limit_order_retry: {...}}
+      const action = (data.action || data.side || "").toLowerCase();
+
+      // Validate action
+      const actionValidation = validateAction(action);
+      if (!actionValidation.valid) {
+        return res.status(400).json({
+          error: actionValidation.error,
+        });
+      }
+
+      // Normalize and validate symbol
+      let symbol = (data.symbol || "").toUpperCase();
+      // Remove .P suffix if present (TradingView perpetual contract notation)
+      if (symbol.endsWith(".P")) {
+        symbol = symbol.replace(/\.P$/, "");
+      }
+
+      const symbolValidation = validateSymbol(symbol);
+      if (!symbolValidation.valid) {
+        return res.status(400).json({
+          error: symbolValidation.error,
+        });
+      }
+
+      // Check for duplicate orders (same symbol + action within time window)
+      // Exception: Allow close + entry pair (close position then open new position)
+      // Use a simple mutex per symbol+action to ensure atomic check-and-record
+      const duplicateKey = `${symbol}-${action}`;
+      const now = Date.now();
+
+      // Wait for our turn in the queue (ensures atomic check-and-record)
+      await new Promise<void>((resolve) => {
+        let queue = duplicateCheckQueues.get(duplicateKey);
+        if (!queue) {
+          queue = [];
+          duplicateCheckQueues.set(duplicateKey, queue);
+        }
+        queue.push(resolve);
+
+        // If we're first in queue, proceed immediately
+        if (queue.length === 1) {
+          resolve();
+        }
+      });
+
+      try {
+        // Check for duplicates BEFORE recording this order
+        const isDuplicate = recentOrders.some((order) => {
+          if (order.symbol !== symbol) return false;
+          if (now - order.timestamp >= DUPLICATE_ORDER_WINDOW_MS) return false;
+
+          // Allow close + entry pair (close then buy/sell, or buy/sell then close)
+          if (ALLOW_CLOSE_AND_ENTRY_PAIR) {
+            const isCloseEntryPair =
+              (order.action === "close" &&
+                (action === "buy" || action === "sell")) ||
+              ((order.action === "buy" || order.action === "sell") &&
+                action === "close");
+            if (
+              isCloseEntryPair &&
+              now - order.timestamp < CLOSE_ENTRY_PAIR_WINDOW_MS
+            ) {
+              return false; // Allow this pair
+            }
+          }
+
+          // Same action = duplicate
+          return order.action === action;
+        });
+
+        if (isDuplicate) {
+          logWithContext("warn", "Duplicate order detected and ignored", {
+            symbol,
+            action,
+            note: `Same order received within ${DUPLICATE_ORDER_WINDOW_MS}ms window`,
+          });
+
+          return res.status(200).json({
+            status: "ignored",
+            message: "Duplicate order ignored",
+            reason: `Same order (${symbol} ${action}) received within ${DUPLICATE_ORDER_WINDOW_MS}ms. This prevents duplicate orders from candle close signals.`,
+          });
+        }
+
+        // Record this order AFTER checking (to prevent it from being a duplicate for future orders)
+        recordRecentOrder(symbol, action);
+      } finally {
+        // Release next in queue
+        const queue = duplicateCheckQueues.get(duplicateKey);
+        if (queue && queue.length > 0) {
+          queue.shift(); // Remove ourselves (the completed request)
+          if (queue.length > 0) {
+            queue[0](); // Release next waiting request
+          } else {
+            duplicateCheckQueues.delete(duplicateKey);
+          }
+        }
+      }
+
+      // Check for pending orders before processing new order
+      // Always check, even for close orders, to ensure previous orders are filled
+      // This ensures close+entry pairs complete before next candle signals
+      const hasPendingOrders = await checkPendingOrders(symbol, action);
+      if (hasPendingOrders) {
+        logWithContext(
+          "info",
+          "Pending orders found, waiting before processing new order",
+          {
+            symbol,
+            action,
+            note: "This ensures previous orders (close/entry) are filled before processing next signal",
+          }
+        );
+
+        // Wait for pending orders to complete (with timeout)
+        const pendingCleared = await waitForPendingOrdersCleared(
+          symbol,
+          PENDING_ORDER_CHECK_TIMEOUT_MS
+        );
+
+        if (!pendingCleared) {
+          logWithContext(
+            "warn",
+            "Timeout waiting for pending orders, proceeding anyway",
+            {
+              symbol,
+              action,
+              timeout: PENDING_ORDER_CHECK_TIMEOUT_MS,
+            }
+          );
+        } else {
+          logWithContext(
+            "info",
+            "Pending orders cleared, proceeding with new order",
+            {
+              symbol,
+              action,
+            }
+          );
+        }
+      }
+
+      // Process webhook requests for the same symbol sequentially to prevent race conditions
+      // This ensures that if two sell events arrive together, they are processed one at a time
+      // Note: Duplicate check already happened above, so this queue processes valid orders
+      const result = await processSymbolRequest(symbol, async () => {
+        return await processWebhookRequest(data, action, symbol);
+      });
+
+      // Send response
+      if (result && typeof result === "object" && "status" in result) {
+        const response = result as { status: number; body: unknown };
+        return res.status(response.status).json(response.body);
+      }
+
+      return res.status(500).json({
+        status: "error",
+        message: "Unexpected response format",
+      });
+    } catch (error) {
+      const err = error as { message?: string };
+      logWithContext("error", "Error processing webhook", {
+        error: err.message,
+        stack: err instanceof Error ? err.stack : undefined,
         ip: req.ip,
-        hasSecret: !!WEBHOOK_SECRET,
       });
-      return res.status(401).json({
-        error: "Invalid webhook secret",
-        hint: "Include 'webhook_token' in your request body or provide HMAC signature in headers",
-      });
-    }
-
-    if (!WEBHOOK_SECRET && !isProduction) {
-      logWithContext("warn", "Webhook called without WEBHOOK_SECRET configured", {
-        ip: req.ip,
-        note: "This is insecure and only allowed in non-production environments",
+      return res.status(500).json({
+        status: "error",
+        message: err.message || "Internal server error",
       });
     }
-
-    // Support both formats: standard format and TradingView format
-    // TradingView format: {side: "buy"/"sell", qty: "0.001", symbol: "BTCUSDT.P", price: "50000", limit_order_retry: {...}}
-    // Standard format: {action: "buy", quantity: 0.001, symbol: "BTCUSDT", price: 50000, limit_order_retry: {...}}
-    const action = (data.action || data.side || "").toLowerCase();
-
-    // Validate action
-    const actionValidation = validateAction(action);
-    if (!actionValidation.valid) {
-      return res.status(400).json({
-        error: actionValidation.error,
-      });
-    }
-
-    // Normalize and validate symbol
-    let symbol = (data.symbol || "").toUpperCase();
-    // Remove .P suffix if present (TradingView perpetual contract notation)
-    if (symbol.endsWith(".P")) {
-      symbol = symbol.replace(/\.P$/, "");
-    }
-
-    const symbolValidation = validateSymbol(symbol);
-    if (!symbolValidation.valid) {
-      return res.status(400).json({
-        error: symbolValidation.error,
-      });
-    }
-
-    // Process webhook requests for the same symbol sequentially to prevent race conditions
-    // This ensures that if two sell events arrive together, they are processed one at a time
-    const result = await processSymbolRequest(symbol, async () => {
-      return await processWebhookRequest(data, action, symbol);
-    });
-
-    // Send response
-    if (result && typeof result === "object" && "status" in result) {
-      const response = result as { status: number; body: unknown };
-      return res.status(response.status).json(response.body);
-    }
-
-    return res.status(500).json({
-      status: "error",
-      message: "Unexpected response format",
-    });
-  } catch (error) {
-    const err = error as { message?: string };
-    logWithContext("error", "Error processing webhook", {
-      error: err.message,
-      stack: err instanceof Error ? err.stack : undefined,
-      ip: req.ip,
-    });
-    return res.status(500).json({
-      status: "error",
-      message: err.message || "Internal server error",
-    });
   }
-});
+);
 
 /**
  * Process the actual webhook request logic
@@ -922,10 +1271,10 @@ async function processWebhookRequest(
           ? parseFloat(data.quantity)
           : data.quantity
         : data.qty !== undefined
-        ? typeof data.qty === "string"
-          ? parseFloat(data.qty)
-          : data.qty
-        : undefined;
+          ? typeof data.qty === "string"
+            ? parseFloat(data.qty)
+            : data.qty
+          : undefined;
 
     // If price is provided, it's a Limit order, otherwise Market
     const orderType =
@@ -1070,8 +1419,77 @@ async function processWebhookRequest(
         takeProfit: data.take_profit,
         limitOrderRetry,
       });
+
+      // Track order if successful (order already recorded in duplicate check, just update with orderId)
+      if (result.success && result.orderId) {
+        // Update the recent order with orderId if we can find it
+        const recentOrder = recentOrders.find(
+          (o) => o.symbol === symbol && o.action === action && !o.orderId
+        );
+        if (recentOrder) {
+          recentOrder.orderId = result.orderId;
+        }
+        trackPendingOrder(symbol, result.orderId, "Sell");
+
+        // If waiting for order completion, wait for it to be filled
+        if (WAIT_FOR_ORDER_COMPLETION) {
+          if (orderType === "Market") {
+            // Market orders should fill quickly, wait a bit
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+            const orderStatus = await bybitClient.getOrderStatus(
+              result.orderId,
+              symbol
+            );
+            if (orderStatus.filled) {
+              removePendingOrder(symbol, result.orderId);
+              logWithContext("info", "Sell order completed", {
+                symbol,
+                orderId: result.orderId,
+              });
+            }
+          } else {
+            // Limit orders - track as pending, will be checked by pending order system
+            logWithContext(
+              "info",
+              "Limit sell order placed, tracking as pending",
+              {
+                symbol,
+                orderId: result.orderId,
+              }
+            );
+          }
+        }
+      }
     } else if (action === "close") {
       result = await bybitClient.closePosition(symbol);
+
+      // Track close order if successful (order already recorded in duplicate check, just update with orderId)
+      if (result.success && result.orderId) {
+        // Update the recent order with orderId if we can find it
+        const recentOrder = recentOrders.find(
+          (o) => o.symbol === symbol && o.action === action && !o.orderId
+        );
+        if (recentOrder) {
+          recentOrder.orderId = result.orderId;
+        }
+        trackPendingOrder(symbol, result.orderId, "Sell"); // Close uses opposite side
+
+        // Wait for close order to complete
+        if (WAIT_FOR_ORDER_COMPLETION) {
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+          const orderStatus = await bybitClient.getOrderStatus(
+            result.orderId,
+            symbol
+          );
+          if (orderStatus.filled) {
+            removePendingOrder(symbol, result.orderId);
+            logWithContext("info", "Close order completed", {
+              symbol,
+              orderId: result.orderId,
+            });
+          }
+        }
+      }
     } else {
       logWithContext("warn", "Invalid action in webhook", { symbol, action });
       return {

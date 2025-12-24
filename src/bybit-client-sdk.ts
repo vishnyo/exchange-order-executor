@@ -5,7 +5,11 @@ import type {
   OrderResult,
   Position,
 } from "./types";
-import { DEFAULT_RETRY_DELAY_MS, DEFAULT_PRICE_OFFSET, MAX_RETRY_ATTEMPTS } from "./constants";
+import {
+  DEFAULT_RETRY_DELAY_MS,
+  DEFAULT_PRICE_OFFSET,
+  MAX_RETRY_ATTEMPTS,
+} from "./constants";
 import { logger, logWithContext } from "./logger";
 
 /**
@@ -172,6 +176,60 @@ export class BybitClientSDK {
     }
   }
 
+  /**
+   * Get open orders for a symbol
+   * @param symbol - Trading symbol
+   * @returns List of open orders or empty array
+   */
+  async getOpenOrders(symbol: string): Promise<{
+    retCode: number;
+    retMsg: string;
+    result?: { list?: unknown[] };
+  }> {
+    try {
+      // Use the internal method that's already used in getOrderStatus
+      const result = await (
+        this.client as unknown as {
+          getOpenOrders?: (params: {
+            category: string;
+            symbol: string;
+          }) => Promise<{
+            retCode: number;
+            retMsg: string;
+            result?: { list?: unknown[] };
+          }>;
+        }
+      ).getOpenOrders?.({
+        category: "linear",
+        symbol: symbol,
+      });
+
+      if (result && typeof result === "object" && "retCode" in result) {
+        return result as {
+          retCode: number;
+          retMsg: string;
+          result?: { list?: unknown[] };
+        };
+      }
+      return {
+        retCode: 0,
+        retMsg: "OK",
+        result: { list: [] },
+      };
+    } catch (error) {
+      const err = error as {
+        retCode?: number;
+        retMsg?: string;
+        response?: { retCode?: number; retMsg?: string };
+      };
+      return {
+        retCode: err.retCode || err.response?.retCode || -1,
+        retMsg: err.retMsg || err.response?.retMsg || "Unknown error",
+        result: { list: [] },
+      };
+    }
+  }
+
   async placeOrder(params: PlaceOrderParams): Promise<OrderResult> {
     // If it's a Limit order with retry enabled, use the retry logic
     if (
@@ -285,20 +343,28 @@ export class BybitClientSDK {
           (!filledPrice || filledPrice <= 0) &&
           orderData.orderId
         ) {
-          logWithContext("debug", "Market order filled but price missing, querying status", {
-            orderId: orderData.orderId,
-            symbol: params.symbol,
-          });
+          logWithContext(
+            "debug",
+            "Market order filled but price missing, querying status",
+            {
+              orderId: orderData.orderId,
+              symbol: params.symbol,
+            }
+          );
           const orderStatus = await this.getOrderStatus(
             orderData.orderId,
             params.symbol
           );
           if (orderStatus.filledPrice && orderStatus.filledPrice > 0) {
             filledPrice = orderStatus.filledPrice;
-            logWithContext("debug", "Retrieved filled price from order status", {
-              orderId: orderData.orderId,
-              filledPrice,
-            });
+            logWithContext(
+              "debug",
+              "Retrieved filled price from order status",
+              {
+                orderId: orderData.orderId,
+                filledPrice,
+              }
+            );
           }
         }
 
@@ -695,7 +761,10 @@ export class BybitClientSDK {
         // If we can't get history, continue with assumption
         logWithContext("warn", "Could not get order history", {
           orderId,
-          error: historyError instanceof Error ? historyError.message : String(historyError),
+          error:
+            historyError instanceof Error
+              ? historyError.message
+              : String(historyError),
         });
       }
 
@@ -881,10 +950,14 @@ export class BybitClientSDK {
     const orderStatus = await this.getOrderStatus(orderId, params.symbol);
 
     if (!orderStatus.success) {
-      logWithContext("warn", "Failed to get order status, proceeding with retry", {
-        orderId,
-        attempt: attempt + 1,
-      });
+      logWithContext(
+        "warn",
+        "Failed to get order status, proceeding with retry",
+        {
+          orderId,
+          attempt: attempt + 1,
+        }
+      );
     } else if (orderStatus.filled) {
       logWithContext("info", "Order was filled, no retry needed", {
         orderId,
@@ -1028,9 +1101,13 @@ export class BybitClientSDK {
     if (!instrumentInfo) {
       // If we can't get instrument info, proceed with original quantity
       // (might fail, but we'll let Bybit API handle the error)
-      logWithContext("warn", "Could not fetch instrument info, using original quantity", {
-        symbol,
-      });
+      logWithContext(
+        "warn",
+        "Could not fetch instrument info, using original quantity",
+        {
+          symbol,
+        }
+      );
       return { quantity, adjusted: false };
     }
 

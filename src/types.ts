@@ -67,25 +67,86 @@ export interface BybitRequestConfig {
   data?: ApiParams;
 }
 
+/**
+ * TradingView Alert Placeholders
+ * Reference: https://www.tradingview.com/support/solutions/43000531021-how-to-use-a-variable-value-in-alert/
+ */
+export interface TradingViewPlaceholders {
+  // Basic symbol and price data
+  ticker?: string; // {{ticker}} - ticker of the symbol (AAPL, BTCUSD, etc.)
+  exchange?: string; // {{exchange}} - exchange of the symbol (NASDAQ, NYSE, CME, etc.)
+  close?: string | number; // {{close}} - close price of the bar
+  open?: string | number; // {{open}} - open price of the bar
+  high?: string | number; // {{high}} - high price of the bar
+  low?: string | number; // {{low}} - low price of the bar
+  time?: string; // {{time}} - time of the bar in UTC (yyyy-MM-ddTHH:mm:ssZ)
+  timenow?: string; // {{timenow}} - current fire time of the alert (yyyy-MM-ddTHH:mm:ssZ)
+  volume?: string | number; // {{volume}} - volume of the bar
+  interval?: string; // {{interval}} - timeframe/resolution of the chart
+
+  // Symbol information
+  "syminfo.currency"?: string; // {{syminfo.currency}} - currency code ("EUR", "USD", etc.)
+  "syminfo.basecurrency"?: string; // {{syminfo.basecurrency}} - base currency code for currency pairs
+
+  // Indicator plot values (plot_0 through plot_19)
+  plot_0?: string | number; // {{plot_0}} - first output series of indicator
+  plot_1?: string | number; // {{plot_1}} - second output series of indicator
+  plot_2?: string | number;
+  plot_3?: string | number;
+  plot_4?: string | number;
+  plot_5?: string | number;
+  plot_6?: string | number;
+  plot_7?: string | number;
+  plot_8?: string | number;
+  plot_9?: string | number;
+  plot_10?: string | number;
+  plot_11?: string | number;
+  plot_12?: string | number;
+  plot_13?: string | number;
+  plot_14?: string | number;
+  plot_15?: string | number;
+  plot_16?: string | number;
+  plot_17?: string | number;
+  plot_18?: string | number;
+  plot_19?: string | number; // {{plot_19}} - twentieth output series of indicator
+
+  // Strategy placeholders (only available in strategy alerts)
+  "strategy.position_size"?: string | number; // {{strategy.position_size}} - size of current position
+  "strategy.order.action"?: string; // {{strategy.order.action}} - "buy" or "sell"
+  "strategy.order.contracts"?: string | number; // {{strategy.order.contracts}} - number of contracts
+  "strategy.order.price"?: string | number; // {{strategy.order.price}} - execution price
+  "strategy.order.id"?: string; // {{strategy.order.id}} - order ID
+  "strategy.order.comment"?: string; // {{strategy.order.comment}} - order comment
+  "strategy.order.alert_message"?: string; // {{strategy.order.alert_message}} - alert message from Pine code
+  "strategy.market_position"?: string; // {{strategy.market_position}} - "long", "flat", or "short"
+  "strategy.market_position_size"?: string | number; // {{strategy.market_position_size}} - absolute position size
+  "strategy.prev_market_position"?: string; // {{strategy.prev_market_position}} - previous position ("long", "flat", "short")
+  "strategy.prev_market_position_size"?: string | number; // {{strategy.prev_market_position_size}} - previous absolute position size
+}
+
 // Webhook Types
-export interface WebhookPayload {
-  action?: string;
-  symbol?: string;
-  quantity?: number;
-  order_type?: "Market" | "Limit";
-  price?: number;
-  stop_loss?: number;
-  take_profit?: number;
-  // TradingView format support
-  side?: string; // "buy" or "sell" (TradingView format)
-  qty?: string | number; // TradingView format for quantity
+export interface WebhookPayload extends Partial<TradingViewPlaceholders> {
+  // Standard format fields
+  action?: string; // "buy", "sell", or "close"
+  symbol?: string; // Trading pair symbol (e.g., "BTCUSDT", "ETHUSDT")
+  quantity?: number; // Order quantity (standard format)
+  order_type?: "Market" | "Limit"; // Order type
+  price?: number; // Limit price (optional, required for Limit orders)
+  stop_loss?: number; // Stop loss price
+  take_profit?: number; // Take profit price
+
+  // TradingView format support (alternative to standard format)
+  side?: string; // "buy" or "sell" (TradingView format, maps to action)
+  qty?: string | number; // TradingView format for quantity (maps to quantity)
+
   // Security: Webhook token for authentication (required if WEBHOOK_SECRET is set)
   webhook_token?: string; // Token to authenticate webhook requests
+
   // Limit order retry options (snake_case for webhook compatibility)
   limit_order_retry?: {
-    enabled?: boolean;
-    check_delay_ms?: number;
-    price_offset?: number;
+    enabled?: boolean; // Enable retry logic (default: true)
+    check_delay_ms?: number; // Delay before checking if order filled (default: 5000ms)
+    price_offset?: number; // Price offset as percentage (default: 0.0001 = 0.01%)
   };
 }
 
