@@ -165,8 +165,8 @@ const generalRateLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-// Swagger documentation disabled - only webhook endpoint available
-// setupSwagger(app);
+// Setup Swagger documentation (only shows /webhook endpoint now)
+setupSwagger(app);
 
 // Determine environment mode
 const isDemoTrading = process.env.BYBIT_DEMO_TRADING === "true";
