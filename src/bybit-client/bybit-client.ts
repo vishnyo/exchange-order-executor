@@ -1,9 +1,6 @@
 import { RestClientV5 } from "bybit-api";
 import type {
   BybitConfig,
-  PlaceOrderParams,
-  OrderResult,
-  InstrumentInfo,
   BybitApiResponse,
   BybitOpenOrdersResponse,
   BybitErrorResponse,
@@ -17,9 +14,23 @@ import type {
   InstrumentData,
   TickerData,
   SimpleError,
+  InstrumentInfo,
 } from "./types";
-import { OrderType, OrderSide, TradingMode } from "./types";
-import { logger, logWithContext } from "./logger";
+import type { PlaceOrderParams, OrderResult } from "../types";
+import {
+  OrderType,
+  OrderSide,
+  TradingMode,
+  OrderStatus,
+  LogLevel,
+} from "../types";
+import {
+  BYBIT_CATEGORY_LINEAR,
+  BYBIT_ACCOUNT_TYPE_UNIFIED,
+  DEFAULT_ERROR_MESSAGE,
+  POSITION_CLOSE_ERROR,
+} from "../constants";
+import { logger, logWithContext } from "../logger";
 
 export class ByBitClient {
   private client: RestClientV5;
@@ -43,7 +54,7 @@ export class ByBitClient {
     });
 
     if (process.env.DEBUG === "true") {
-      logWithContext("debug", "BybitClientSDK initialized", {
+      logWithContext(LogLevel.Debug, "BybitClientSDK initialized", {
         mode: this.demoTrading ? TradingMode.Demo : TradingMode.Production,
         demoTrading: this.demoTrading,
         apiKeyLength: config.apiKey?.length || 0,
@@ -60,7 +71,7 @@ export class ByBitClient {
   async getAccountBalance(): Promise<BybitApiResponse> {
     try {
       const result = await this.client.getWalletBalance({
-        accountType: "UNIFIED",
+        accountType: BYBIT_ACCOUNT_TYPE_UNIFIED,
       });
       // SDK returns result directly, wrap it in our format
       if (result && typeof result === "object" && "retCode" in result) {
@@ -72,7 +83,7 @@ export class ByBitClient {
         result: result || {},
       };
     } catch (error) {
-      logWithContext("error", "SDK getAccountBalance error", {
+      logWithContext(LogLevel.Error, "SDK getAccountBalance error", {
         error: error instanceof Error ? error.message : String(error),
         stack: error instanceof Error ? error.stack : undefined,
       });
@@ -93,7 +104,7 @@ export class ByBitClient {
         err.response?.data?.retMsg ||
         err.body?.retMsg ||
         err.message ||
-        "Unknown error";
+        DEFAULT_ERROR_MESSAGE;
 
       if (process.env.DEBUG === "true") {
         console.log(
@@ -123,7 +134,7 @@ export class ByBitClient {
   async getPositions(symbol?: string): Promise<unknown> {
     try {
       const result = await this.client.getPositionInfo({
-        category: "linear",
+        category: BYBIT_CATEGORY_LINEAR,
         symbol: symbol,
       });
       // SDK returns result directly
@@ -139,7 +150,7 @@ export class ByBitClient {
       const err = error as BybitSimpleError;
       return {
         retCode: err.retCode || err.response?.retCode || -1,
-        retMsg: err.retMsg || err.response?.retMsg || "Unknown error",
+        retMsg: err.retMsg || err.response?.retMsg || DEFAULT_ERROR_MESSAGE,
         result: { list: [] },
       };
     }
@@ -154,7 +165,7 @@ export class ByBitClient {
     try {
       // Use the proper SDK method: getActiveOrders
       const result = await this.client.getActiveOrders({
-        category: "linear",
+        category: BYBIT_CATEGORY_LINEAR,
         symbol: symbol,
       });
 
@@ -177,7 +188,7 @@ export class ByBitClient {
       const err = error as BybitSimpleError;
       return {
         retCode: err.retCode || err.response?.retCode || -1,
-        retMsg: err.retMsg || err.response?.retMsg || "Unknown error",
+        retMsg: err.retMsg || err.response?.retMsg || DEFAULT_ERROR_MESSAGE,
         result: { list: [] },
       };
     }
@@ -191,7 +202,7 @@ export class ByBitClient {
   async placeOrder(params: PlaceOrderParams): Promise<OrderResult> {
     try {
       const result = await this.client.submitOrder({
-        category: "linear",
+        category: BYBIT_CATEGORY_LINEAR,
         symbol: params.symbol,
         side: params.side,
         orderType: params.orderType,
@@ -212,7 +223,7 @@ export class ByBitClient {
       } else {
         return {
           success: false,
-          error: result.retMsg || "Unknown error",
+          error: result.retMsg || DEFAULT_ERROR_MESSAGE,
           data: result,
         };
       }
@@ -220,7 +231,7 @@ export class ByBitClient {
       const err = error as BybitOrderError;
       return {
         success: false,
-        error: err.retMsg || err.message || "Failed to place order",
+        error: err.retMsg || err.message || DEFAULT_ERROR_MESSAGE,
         data: error,
       };
     }
@@ -236,7 +247,7 @@ export class ByBitClient {
         return {
           success: false,
           error: `Failed to get positions: ${
-            positionsResult.retMsg || "Unknown error"
+            positionsResult.retMsg || DEFAULT_ERROR_MESSAGE
           }`,
         };
       }
@@ -265,7 +276,7 @@ export class ByBitClient {
       const closeSide: OrderSide =
         side === OrderSide.Buy ? OrderSide.Sell : OrderSide.Buy;
 
-      logWithContext("info", "Closing position", {
+      logWithContext(LogLevel.Info, "Closing position", {
         symbol,
         closeSide,
         size,
@@ -281,17 +292,13 @@ export class ByBitClient {
       const err = error as SimpleError;
       return {
         success: false,
-        error: err.message || "Failed to close position",
+        error: err.message || POSITION_CLOSE_ERROR,
         data: error,
       };
     }
   }
 
-  async getServerTime(): Promise<{
-    retCode: number;
-    retMsg: string;
-    result: unknown;
-  }> {
+  async getServerTime(): Promise<BybitApiResponse> {
     try {
       const result = await this.client.getServerTime();
       // SDK returns result directly, wrap it in our format
@@ -307,7 +314,7 @@ export class ByBitClient {
       const err = error as BybitSimpleError;
       return {
         retCode: err.retCode || err.response?.retCode || -1,
-        retMsg: err.retMsg || err.response?.retMsg || "Unknown error",
+        retMsg: err.retMsg || err.response?.retMsg || DEFAULT_ERROR_MESSAGE,
         result: {},
       };
     }
@@ -325,7 +332,7 @@ export class ByBitClient {
 
     try {
       const result = await this.client.getInstrumentsInfo({
-        category: "linear",
+        category: BYBIT_CATEGORY_LINEAR,
         symbol: symbol,
       });
 
@@ -343,7 +350,7 @@ export class ByBitClient {
         // Cache the result
         this.instrumentCache.set(symbol, info);
 
-        logWithContext("debug", "Retrieved instrument info", {
+        logWithContext(LogLevel.Debug, "Retrieved instrument info", {
           symbol,
           info,
         });
@@ -353,7 +360,7 @@ export class ByBitClient {
 
       return null;
     } catch (error) {
-      logWithContext("error", "Failed to get instrument info", {
+      logWithContext(LogLevel.Error, "Failed to get instrument info", {
         symbol,
         error: error instanceof Error ? error.message : String(error),
       });
@@ -369,7 +376,7 @@ export class ByBitClient {
   async getCurrentPrice(symbol: string): Promise<number | null> {
     try {
       const result = await this.client.getTickers({
-        category: "linear",
+        category: BYBIT_CATEGORY_LINEAR,
         symbol: symbol,
       });
 
@@ -381,7 +388,7 @@ export class ByBitClient {
 
       return null;
     } catch (error) {
-      logWithContext("error", "Failed to get current price", {
+      logWithContext(LogLevel.Error, "Failed to get current price", {
         symbol,
         error: error instanceof Error ? error.message : String(error),
       });
@@ -402,7 +409,7 @@ export class ByBitClient {
     try {
       // Query open orders for the symbol using the proper SDK method
       const openOrdersResult = await this.client.getActiveOrders({
-        category: "linear",
+        category: BYBIT_CATEGORY_LINEAR,
         symbol: symbol,
       });
 
@@ -423,7 +430,7 @@ export class ByBitClient {
         if (openOrder) {
           // Order is still open
           const order = openOrder as OrderData;
-          const orderStatus = order.orderStatus || "New";
+          const orderStatus = order.orderStatus || OrderStatus.New;
 
           // Check if order is partially filled (has executed quantity)
           const isPartiallyFilled =
@@ -432,7 +439,7 @@ export class ByBitClient {
             order.leavesQty &&
             parseFloat(order.leavesQty) > 0;
 
-          logWithContext("debug", "Order is open", {
+          logWithContext(LogLevel.Debug, "Order is open", {
             orderId,
             orderStatus,
             cumExecQty: order.cumExecQty,
@@ -452,7 +459,7 @@ export class ByBitClient {
       // Order not found in open orders - try to get order history
       try {
         const historyResult = await this.client.getHistoricOrders({
-          category: "linear",
+          category: BYBIT_CATEGORY_LINEAR,
           symbol: symbol,
         });
 
@@ -473,7 +480,8 @@ export class ByBitClient {
             const status = order.orderStatus || "";
             // OrderStatus: Filled, PartiallyFilled, Cancelled, Rejected, New
             const isFilled =
-              status === "Filled" || status === "PartiallyFilled";
+              status === OrderStatus.Filled ||
+              status === OrderStatus.PartiallyFilled;
 
             // Extract filled price - prefer avgPrice (average execution price), fallback to price
             let filledPrice: number | undefined;
@@ -504,7 +512,7 @@ export class ByBitClient {
         }
       } catch (historyError) {
         // If we can't get history, continue with assumption
-        logWithContext("warn", "Could not get order history", {
+        logWithContext(LogLevel.Warn, "Could not get order history", {
           orderId,
           error:
             historyError instanceof Error
@@ -519,17 +527,21 @@ export class ByBitClient {
       // 3. Not yet in history (recently filled/cancelled)
       // For Limit orders in retry logic, we'll be conservative and assume not filled
       // This way we'll retry with adjusted price if needed
-      logWithContext("debug", "Order not found in open orders or history", {
-        orderId,
-        note: "Status unknown - assuming not filled for retry logic",
-      });
+      logWithContext(
+        LogLevel.Debug,
+        "Order not found in open orders or history",
+        {
+          orderId,
+          note: "Status unknown - assuming not filled for retry logic",
+        }
+      );
       return {
         success: true,
         filled: false,
-        orderStatus: "Unknown",
+        orderStatus: OrderStatus.Unknown,
       };
     } catch (error) {
-      logWithContext("error", "Failed to get order status", {
+      logWithContext(LogLevel.Error, "Failed to get order status", {
         orderId,
         error: error instanceof Error ? error.message : String(error),
         stack: error instanceof Error ? error.stack : undefined,
@@ -554,7 +566,7 @@ export class ByBitClient {
   ): Promise<{ success: boolean; error?: string }> {
     try {
       const result = await this.client.cancelOrder({
-        category: "linear",
+        category: BYBIT_CATEGORY_LINEAR,
         symbol: symbol,
         orderId: orderId,
       });

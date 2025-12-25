@@ -3,14 +3,14 @@
  * Handles sequential processing of orders per symbol with status tracking
  */
 
-import { logger, logWithContext } from "./logger";
+import { logger, logWithContext } from "../logger";
 import {
   REQUEST_TIMEOUT_MS,
   QUEUE_CLEANUP_INTERVAL_MS,
   QUEUE_MAX_AGE_MS,
-} from "./constants";
+} from "../constants";
 import type { QueuedRequest } from "./types";
-import { QueueStatus } from "./types";
+import { QueueStatus, LogLevel } from "../types";
 
 /**
  * Queue Manager class for managing symbol-specific request queues
@@ -72,7 +72,7 @@ export class QueueManager {
       };
 
       queue.push(queuedRequest);
-      logWithContext("info", "Order added to queue", {
+      logWithContext(LogLevel.Info, "Order added to queue", {
         symbol,
         action,
         queuePosition: queue.length,
@@ -120,7 +120,7 @@ export class QueueManager {
 
     // Update queue: Mark as processing BEFORE execution
     request.status = QueueStatus.Processing;
-    logWithContext("info", "Order execution started", {
+    logWithContext(LogLevel.Info, "Order execution started", {
       symbol,
       action: request.action,
       queuePosition: pendingIndex + 1,
@@ -142,7 +142,7 @@ export class QueueManager {
 
       // Update queue: Mark as completed AFTER execution
       request.status = QueueStatus.Completed;
-      logWithContext("info", "Order execution completed", {
+      logWithContext(LogLevel.Info, "Order execution completed", {
         symbol,
         action: request.action,
         orderId: request.orderId,
@@ -181,7 +181,7 @@ export class QueueManager {
     );
     if (currentRequest) {
       currentRequest.orderId = orderId;
-      logWithContext("info", "Order ID recorded in queue", {
+      logWithContext(LogLevel.Info, "Order ID recorded in queue", {
         symbol,
         action,
         orderId,

@@ -1,4 +1,9 @@
 import winston from "winston";
+import { LogLevel } from "./types";
+import {
+  DEFAULT_LOG_LEVEL_PRODUCTION,
+  DEFAULT_LOG_LEVEL_DEVELOPMENT,
+} from "./constants";
 
 /**
  * Sanitize sensitive data from objects before logging
@@ -50,7 +55,9 @@ function sanitizeData(obj: unknown): unknown {
 export const logger = winston.createLogger({
   level:
     process.env.LOG_LEVEL ||
-    (process.env.NODE_ENV === "production" ? "info" : "debug"),
+    (process.env.NODE_ENV === "production"
+      ? DEFAULT_LOG_LEVEL_PRODUCTION
+      : DEFAULT_LOG_LEVEL_DEVELOPMENT),
   format: winston.format.combine(
     winston.format.timestamp(),
     winston.format.errors({ stack: true }),
@@ -81,7 +88,7 @@ export const logger = winston.createLogger({
  * Log helper that automatically sanitizes sensitive data
  */
 export function logWithContext(
-  level: "info" | "warn" | "error" | "debug",
+  level: LogLevel,
   message: string,
   meta?: Record<string, unknown>
 ): void {

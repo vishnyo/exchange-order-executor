@@ -45,3 +45,27 @@ export const DUPLICATE_WEBHOOK_WINDOW_MS = 5000; // 5 seconds - ignore identical
 export const WAIT_FOR_ORDER_COMPLETION = true; // Wait for order to be filled before processing next
 export const ORDER_COMPLETION_CHECK_INTERVAL_MS = 1000; // Check every 1 second
 export const ORDER_COMPLETION_MAX_WAIT_MS = 60000; // Max 60 seconds to wait for order completion
+
+// Bybit API constants
+export const BYBIT_CATEGORY_LINEAR = "linear";
+export const BYBIT_ACCOUNT_TYPE_UNIFIED = "UNIFIED";
+
+// Express configuration
+export const EXPRESS_BODY_PARSER_LIMIT = "10mb";
+export const DEFAULT_PORT = 5000;
+
+// Time constants
+export const MILLISECONDS_PER_SECOND = 1000;
+export const SECONDS_PER_MINUTE = 60;
+
+// Rate limiting multipliers
+export const RATE_LIMIT_MULTIPLIER_GENERAL = 2; // General endpoints get 2x the webhook limit
+
+// Error messages
+export const DEFAULT_ERROR_MESSAGE = "Unknown error";
+export const ORDER_PLACEMENT_ERROR = "Failed to place order";
+export const POSITION_CLOSE_ERROR = "Failed to close position";
+
+// Logging configuration
+export const DEFAULT_LOG_LEVEL_PRODUCTION = "info";
+export const DEFAULT_LOG_LEVEL_DEVELOPMENT = "debug";

@@ -1,3 +1,5 @@
+// Global Types - Shared across the entire application
+
 // Enums
 export enum OrderType {
   Market = "Market",
@@ -27,13 +29,23 @@ export enum TradingMode {
   Production = "PRODUCTION",
 }
 
-// Bybit API Types
-export interface BybitConfig {
-  apiKey: string;
-  apiSecret: string;
-  demoTrading?: boolean;
+export enum OrderStatus {
+  Filled = "Filled",
+  PartiallyFilled = "PartiallyFilled",
+  New = "New",
+  Cancelled = "Cancelled",
+  Rejected = "Rejected",
+  Unknown = "Unknown",
 }
 
+export enum LogLevel {
+  Error = "error",
+  Warn = "warn",
+  Info = "info",
+  Debug = "debug",
+}
+
+// Order Types (shared)
 export interface PlaceOrderParams {
   symbol: string;
   side: OrderSide;
@@ -50,13 +62,6 @@ export interface PlaceOrderParams {
   };
 }
 
-export interface BybitResponse<T = unknown> {
-  retCode: number;
-  retMsg: string;
-  result: T;
-  time?: number;
-}
-
 export interface OrderResult {
   success: boolean;
   orderId?: string;
@@ -67,35 +72,7 @@ export interface OrderResult {
   filledPrice?: number; // The actual price at which the order was filled
 }
 
-export interface Position {
-  symbol: string;
-  side: OrderSide;
-  size: string;
-  positionValue?: string;
-  entryPrice?: string;
-  markPrice?: string;
-}
-
-export interface PositionListResult {
-  list?: Position[];
-}
-
-export interface OrderCreateResult {
-  orderId?: string;
-  orderLinkId?: string;
-}
-
-export interface ApiParams {
-  [key: string]: string | number | boolean | undefined;
-}
-
-export interface BybitRequestConfig {
-  method: "GET" | "POST";
-  url: string;
-  headers: Record<string, string>;
-  data?: ApiParams;
-}
-
+// TradingView Types
 /**
  * TradingView Alert Placeholders
  * Reference: https://www.tradingview.com/support/solutions/43000531021-how-to-use-a-variable-value-in-alert/
@@ -264,17 +241,6 @@ export type VerifyBybitResponse =
   | VerifyBybitSuccessResponse
   | VerifyBybitErrorResponse;
 
-// Queue Types
-export interface QueuedRequest {
-  resolve: (value: unknown) => void;
-  reject: (error: unknown) => void;
-  handler: () => Promise<unknown>;
-  timestamp: number; // For cleanup
-  status: QueueStatus;
-  orderId?: string; // Order ID if order was placed
-  action?: string; // Order action (buy/sell/close)
-}
-
 // Pending Order Types
 export interface PendingOrder {
   symbol: string;
@@ -283,141 +249,10 @@ export interface PendingOrder {
   timestamp: number;
 }
 
-// Bybit Client Types
-export interface InstrumentInfo {
-  qtyStep?: string;
-  minOrderQty?: string;
-  maxOrderQty?: string;
-  priceFilter?: {
-    minPrice?: string;
-    maxPrice?: string;
-    tickSize?: string; // Price step (priceStep)
-  };
-  tickSize?: string; // Price step (alternative location)
-}
-
 // Validation Types
 export interface ValidationResult {
   valid: boolean;
   error?: string;
-}
-
-// Bybit API Response Types
-export interface BybitApiResponse {
-  retCode: number;
-  retMsg: string;
-  result: unknown;
-}
-
-export interface BybitOpenOrdersResponse {
-  retCode: number;
-  retMsg: string;
-  result?: { list?: unknown[] };
-}
-
-export interface BybitErrorResponse {
-  retCode?: number;
-  retMsg?: string;
-  response?: {
-    retCode?: number;
-    retMsg?: string;
-    data?: { retCode?: number; retMsg?: string };
-  };
-  message?: string;
-  body?: { retCode?: number; retMsg?: string };
-  statusCode?: number;
-}
-
-export interface BybitSimpleError {
-  retCode?: number;
-  retMsg?: string;
-  response?: { retCode?: number; retMsg?: string };
-}
-
-export interface BybitOrderError {
-  retCode?: number;
-  retMsg?: string;
-  message?: string;
-}
-
-// Order Status Types
-export interface OrderStatusResponse {
-  success: boolean;
-  filled: boolean;
-  orderStatus?: string;
-  filledPrice?: number;
-  data?: unknown;
-}
-
-export interface OrderData {
-  orderId?: string;
-  orderStatus?: string;
-  avgPrice?: string;
-  price?: string;
-  leavesQty?: string;
-  cumExecQty?: string;
-  cumExecValue?: string;
-}
-
-export interface HistoricOrderData {
-  orderId?: string;
-  orderStatus?: string;
-  avgPrice?: string;
-  price?: string;
-  cumExecValue?: string;
-  cumExecQty?: string;
-}
-
-// Position Response Types
-export interface PositionsResponse {
-  retCode?: number;
-  retMsg?: string;
-  result?: { list?: Position[] };
-}
-
-// Quantity Validation Types
-export interface QuantityValidation {
-  quantity: number;
-  adjusted: boolean;
-  reason?: string;
-}
-
-// Order Data Types (from submitOrder response)
-export interface SubmitOrderData {
-  orderId?: string;
-  avgPrice?: string;
-  price?: string;
-  orderStatus?: string;
-  cumExecValue?: string;
-  cumExecQty?: string;
-}
-
-// Instrument Data Types (from getInstrumentsInfo response)
-export interface InstrumentData {
-  qtyStep?: string;
-  lotSizeFilter?: {
-    qtyStep?: string;
-    minOrderQty?: string;
-    maxOrderQty?: string;
-  };
-  priceFilter?: {
-    minPrice?: string;
-    maxPrice?: string;
-    tickSize?: string;
-  };
-  tickSize?: string;
-}
-
-// Ticker Data Types (from getTickers response)
-export interface TickerData {
-  lastPrice?: string;
-  markPrice?: string;
-}
-
-// Server Time Response Types (from API response)
-export interface ServerTimeResponse {
-  timeSecond: string;
-  timeNano: string;
 }
 
 // Generic Error Types
@@ -426,6 +261,16 @@ export interface GenericError {
   response?: { data?: unknown };
 }
 
-export interface SimpleError {
-  message?: string;
-}
+// Re-export service-specific types for convenience
+export type {
+  BybitConfig,
+  InstrumentInfo,
+  OrderStatusResponse,
+  ServerTimeResponse,
+  SimpleError,
+  SubmitOrderData,
+  HistoricOrderData,
+} from "./bybit-client/types";
+export type { QuantityValidation } from "./order-service/types";
+export type { RequestServiceConfig } from "./request-service/types";
+export type { QueuedRequest } from "./queue-manager/types";

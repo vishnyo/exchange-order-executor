@@ -1,0 +1,186 @@
+// Bybit Client Types
+import type { OrderSide } from "../types";
+
+export interface BybitConfig {
+  apiKey: string;
+  apiSecret: string;
+  demoTrading?: boolean;
+}
+
+export interface BybitResponse<T = unknown> {
+  retCode: number;
+  retMsg: string;
+  result: T;
+  time?: number;
+}
+
+export interface BybitApiResponse {
+  retCode: number;
+  retMsg: string;
+  result?: unknown;
+}
+
+export interface BybitOpenOrdersResponse {
+  retCode: number;
+  retMsg: string;
+  result: {
+    list: unknown[];
+  };
+}
+
+export interface BybitErrorResponse {
+  retCode?: number;
+  retMsg?: string;
+  response?: {
+    retCode?: number;
+    retMsg?: string;
+    data?: {
+      retCode?: number;
+      retMsg?: string;
+    };
+  };
+  body?: {
+    retCode?: number;
+    retMsg?: string;
+  };
+  statusCode?: number;
+  message?: string;
+}
+
+export interface BybitSimpleError {
+  retCode?: number;
+  retMsg?: string;
+  response?: {
+    retCode?: number;
+    retMsg?: string;
+  };
+}
+
+export interface BybitOrderError {
+  retCode?: number;
+  retMsg?: string;
+  message?: string;
+}
+
+export interface OrderStatusResponse {
+  success: boolean;
+  filled: boolean;
+  orderStatus?: string;
+  filledPrice?: number;
+  data?: unknown;
+}
+
+export interface OrderData {
+  orderId?: string;
+  orderStatus?: string;
+  cumExecQty?: string;
+  leavesQty?: string;
+  price?: string;
+  avgPrice?: string;
+  cumExecValue?: string;
+}
+
+export interface HistoricOrderData {
+  orderId?: string;
+  orderStatus?: string;
+  price?: string;
+  avgPrice?: string;
+  cumExecValue?: string;
+  cumExecQty?: string;
+}
+
+export interface PositionsResponse {
+  retCode: number;
+  retMsg: string;
+  result?: {
+    list: Position[];
+  };
+}
+
+export interface Position {
+  symbol: string;
+  side: OrderSide;
+  size: string;
+  positionValue?: string;
+  entryPrice?: string;
+  markPrice?: string;
+}
+
+export interface PositionListResult {
+  list?: Position[];
+}
+
+export interface OrderCreateResult {
+  orderId?: string;
+  orderLinkId?: string;
+}
+
+export interface ApiParams {
+  [key: string]: string | number | boolean | undefined;
+}
+
+export interface BybitRequestConfig {
+  method: "GET" | "POST";
+  url: string;
+  headers: Record<string, string>;
+  data?: ApiParams;
+}
+
+export interface InstrumentInfo {
+  qtyStep?: string;
+  minOrderQty?: string;
+  maxOrderQty?: string;
+  priceFilter?: {
+    minPrice?: string;
+    maxPrice?: string;
+    tickSize?: string;
+  };
+  tickSize?: string;
+}
+
+export interface InstrumentData {
+  lotSizeFilter?: {
+    qtyStep?: string;
+    minOrderQty?: string;
+    maxOrderQty?: string;
+  };
+  qtyStep?: string;
+  priceFilter?: {
+    minPrice?: string;
+    maxPrice?: string;
+    tickSize?: string;
+  };
+  tickSize?: string;
+}
+
+export interface TickerData {
+  lastPrice?: string;
+  markPrice?: string;
+}
+
+export interface ServerTimeResponse {
+  timeSecond: string;
+  timeNano: string;
+}
+
+export interface SimpleError {
+  message?: string;
+}
+
+export interface SubmitOrderData {
+  orderId?: string;
+  avgPrice?: string;
+  price?: string;
+  orderStatus?: string;
+  cumExecValue?: string;
+  cumExecQty?: string;
+}
+
+export interface HistoricOrderData {
+  orderId?: string;
+  orderStatus?: string;
+  avgPrice?: string;
+  price?: string;
+  cumExecValue?: string;
+  cumExecQty?: string;
+}

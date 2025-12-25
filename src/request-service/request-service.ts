@@ -8,18 +8,10 @@ import type {
   PlaceOrderParams,
   OrderResult,
   OrderStatusResponse,
-} from "./types";
-import type { ByBitClient } from "./bybit-client";
-import type { OrderService } from "./order-service";
-import { logWithContext } from "./logger";
-
-/**
- * Request service configuration
- */
-export interface RequestServiceConfig {
-  bybitClient: ByBitClient;
-  orderService: OrderService;
-}
+} from "../types";
+import type { RequestServiceConfig } from "./types";
+import { LogLevel } from "../types";
+import { logWithContext } from "../logger";
 
 /**
  * Place an order request
@@ -32,10 +24,10 @@ export async function placeOrderRequest(
   config: RequestServiceConfig,
   params: PlaceOrderParams
 ): Promise<OrderResult> {
-  const { bybitClient, orderService } = config;
+  const { bybitClient } = config;
 
   try {
-    logWithContext("info", "Placing order request", {
+    logWithContext(LogLevel.Info, "Placing order request", {
       symbol: params.symbol,
       side: params.side,
       orderType: params.orderType,
@@ -47,14 +39,14 @@ export async function placeOrderRequest(
     const result = await bybitClient.placeOrder(params);
 
     if (result.success) {
-      logWithContext("info", "Order placed successfully", {
+      logWithContext(LogLevel.Info, "Order placed successfully", {
         symbol: params.symbol,
         orderId: result.orderId,
         filled: result.filled,
         filledPrice: result.filledPrice,
       });
     } else {
-      logWithContext("error", "Order placement failed", {
+      logWithContext(LogLevel.Error, "Order placement failed", {
         symbol: params.symbol,
         error: result.error,
       });
@@ -63,7 +55,7 @@ export async function placeOrderRequest(
     return result;
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    logWithContext("error", "Unexpected error placing order", {
+    logWithContext(LogLevel.Error, "Unexpected error placing order", {
       symbol: params.symbol,
       error: errorMessage,
       stack: error instanceof Error ? error.stack : undefined,
@@ -92,7 +84,7 @@ export async function checkOrderStatusRequest(
   const { bybitClient } = config;
 
   try {
-    logWithContext("debug", "Checking order status", {
+    logWithContext(LogLevel.Debug, "Checking order status", {
       orderId,
       symbol,
     });
@@ -100,7 +92,7 @@ export async function checkOrderStatusRequest(
     const status = await bybitClient.getOrderStatus(orderId, symbol);
 
     if (status.success) {
-      logWithContext("debug", "Order status retrieved", {
+      logWithContext(LogLevel.Debug, "Order status retrieved", {
         orderId,
         symbol,
         filled: status.filled,
@@ -108,7 +100,7 @@ export async function checkOrderStatusRequest(
         filledPrice: status.filledPrice,
       });
     } else {
-      logWithContext("warn", "Failed to get order status", {
+      logWithContext(LogLevel.Warn, "Failed to get order status", {
         orderId,
         symbol,
       });
@@ -117,7 +109,7 @@ export async function checkOrderStatusRequest(
     return status;
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    logWithContext("error", "Unexpected error checking order status", {
+    logWithContext(LogLevel.Error, "Unexpected error checking order status", {
       orderId,
       symbol,
       error: errorMessage,
@@ -144,19 +136,19 @@ export async function closePositionRequest(
   const { bybitClient } = config;
 
   try {
-    logWithContext("info", "Closing position request", {
+    logWithContext(LogLevel.Info, "Closing position request", {
       symbol,
     });
 
     const result = await bybitClient.closePosition(symbol);
 
     if (result.success) {
-      logWithContext("info", "Position closed successfully", {
+      logWithContext(LogLevel.Info, "Position closed successfully", {
         symbol,
         orderId: result.orderId,
       });
     } else {
-      logWithContext("error", "Position close failed", {
+      logWithContext(LogLevel.Error, "Position close failed", {
         symbol,
         error: result.error,
       });
@@ -165,7 +157,7 @@ export async function closePositionRequest(
     return result;
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    logWithContext("error", "Unexpected error closing position", {
+    logWithContext(LogLevel.Error, "Unexpected error closing position", {
       symbol,
       error: errorMessage,
       stack: error instanceof Error ? error.stack : undefined,
@@ -200,7 +192,7 @@ export async function validateOrderParams(
     );
 
     if (!quantityValidation) {
-      logWithContext("warn", "Order quantity validation failed", {
+      logWithContext(LogLevel.Warn, "Order quantity validation failed", {
         symbol: params.symbol,
         quantity: params.quantity,
       });
@@ -209,7 +201,7 @@ export async function validateOrderParams(
 
     // Log adjustment if quantity was changed
     if (quantityValidation.adjusted) {
-      logWithContext("info", "Order quantity adjusted", {
+      logWithContext(LogLevel.Info, "Order quantity adjusted", {
         symbol: params.symbol,
         reason: quantityValidation.reason,
         original: params.quantity,
@@ -224,7 +216,7 @@ export async function validateOrderParams(
     };
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    logWithContext("error", "Error validating order parameters", {
+    logWithContext(LogLevel.Error, "Error validating order parameters", {
       symbol: params.symbol,
       error: errorMessage,
     });
@@ -274,12 +266,12 @@ export async function getCurrentPriceRequest(
     const price = await bybitClient.getCurrentPrice(symbol);
 
     if (price) {
-      logWithContext("debug", "Current price retrieved", {
+      logWithContext(LogLevel.Debug, "Current price retrieved", {
         symbol,
         price,
       });
     } else {
-      logWithContext("warn", "Failed to get current price", {
+      logWithContext(LogLevel.Warn, "Failed to get current price", {
         symbol,
       });
     }
@@ -287,7 +279,7 @@ export async function getCurrentPriceRequest(
     return price;
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    logWithContext("error", "Unexpected error getting current price", {
+    logWithContext(LogLevel.Error, "Unexpected error getting current price", {
       symbol,
       error: errorMessage,
     });
@@ -308,20 +300,20 @@ export async function getPositionsRequest(
   const { bybitClient } = config;
 
   try {
-    logWithContext("debug", "Getting positions", {
+    logWithContext(LogLevel.Debug, "Getting positions", {
       symbol: symbol || "all",
     });
 
     const positions = await bybitClient.getPositions(symbol);
 
-    logWithContext("debug", "Positions retrieved", {
+    logWithContext(LogLevel.Debug, "Positions retrieved", {
       symbol: symbol || "all",
     });
 
     return positions;
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    logWithContext("error", "Unexpected error getting positions", {
+    logWithContext(LogLevel.Error, "Unexpected error getting positions", {
       symbol,
       error: errorMessage,
     });
@@ -344,7 +336,7 @@ export async function cancelOrderRequest(
   const { bybitClient } = config;
 
   try {
-    logWithContext("info", "Cancelling order", {
+    logWithContext(LogLevel.Info, "Cancelling order", {
       orderId,
       symbol,
     });
@@ -352,12 +344,12 @@ export async function cancelOrderRequest(
     const result = await bybitClient.cancelOrder(orderId, symbol);
 
     if (result.success) {
-      logWithContext("info", "Order cancelled successfully", {
+      logWithContext(LogLevel.Info, "Order cancelled successfully", {
         orderId,
         symbol,
       });
     } else {
-      logWithContext("warn", "Order cancellation failed", {
+      logWithContext(LogLevel.Warn, "Order cancellation failed", {
         orderId,
         symbol,
         error: result.error,
@@ -367,7 +359,7 @@ export async function cancelOrderRequest(
     return result;
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    logWithContext("error", "Unexpected error cancelling order", {
+    logWithContext(LogLevel.Error, "Unexpected error cancelling order", {
       orderId,
       symbol,
       error: errorMessage,

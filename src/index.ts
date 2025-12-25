@@ -3,13 +3,13 @@ import dotenv from "dotenv";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 // Using official bybit-api SDK (handles authentication automatically)
-import { ByBitClient as ByBitClient } from "./bybit-client";
-import { OrderService } from "./order-service";
+import { ByBitClient as ByBitClient } from "./bybit-client/bybit-client";
+import { OrderService } from "./order-service/order-service";
 import {
   placeOrderRequest,
   closePositionRequest,
   checkOrderStatusRequest,
-} from "./request-service";
+} from "./request-service/request-service";
 import { validateWebhook } from "./webhook-validator";
 import type {
   WebhookPayload,
@@ -20,7 +20,14 @@ import type {
   GenericError,
   SimpleError,
 } from "./types";
-import { OrderType, OrderSide, Action, TradingMode } from "./types";
+import {
+  OrderType,
+  OrderSide,
+  Action,
+  TradingMode,
+  OrderStatus,
+  LogLevel,
+} from "./types";
 import { setupSwagger } from "./swagger";
 import { resolve } from "path";
 import { logger, logWithContext } from "./logger";
@@ -41,8 +48,13 @@ import {
   WAIT_FOR_ORDER_COMPLETION,
   ORDER_COMPLETION_CHECK_INTERVAL_MS,
   ORDER_COMPLETION_MAX_WAIT_MS,
+  EXPRESS_BODY_PARSER_LIMIT,
+  DEFAULT_PORT,
+  RATE_LIMIT_MULTIPLIER_GENERAL,
+  DEFAULT_ERROR_MESSAGE,
+  POSITION_CLOSE_ERROR,
 } from "./constants";
-import { queueManager } from "./queue-manager";
+import { queueManager } from "./queue-manager/queue-manager";
 
 // Determine which .env file to load
 // Demo mode: .env.demo
@@ -94,7 +106,7 @@ const app = express();
 app.use(helmet());
 
 // Body parsing
-app.use(express.json({ limit: "10mb" }));
+app.use(express.json({ limit: EXPRESS_BODY_PARSER_LIMIT }));
 
 // Rate limiting for webhook endpoint
 const webhookRateLimiter = rateLimit({
@@ -110,7 +122,7 @@ const webhookRateLimiter = rateLimit({
 // General rate limiting for other endpoints
 const generalRateLimiter = rateLimit({
   windowMs: RATE_LIMIT_WINDOW_MS,
-  max: RATE_LIMIT_MAX_REQUESTS * 2, // More lenient for non-webhook endpoints
+  max: RATE_LIMIT_MAX_REQUESTS * RATE_LIMIT_MULTIPLIER_GENERAL, // More lenient for non-webhook endpoints
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -142,7 +154,7 @@ const requestServiceConfig = {
 };
 
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
-const PORT = parseInt(process.env.PORT || "5000", 10);
+const PORT = parseInt(process.env.PORT || String(DEFAULT_PORT), 10);
 
 // Security warning: Check if webhook secret is set in production
 const isProduction = process.env.NODE_ENV === "production";
@@ -209,7 +221,7 @@ async function checkPendingOrders(
       return orderList.length > 0;
     }
   } catch (error) {
-    logWithContext("warn", "Failed to check open orders", {
+    logWithContext(LogLevel.Warn, "Failed to check open orders", {
       symbol,
       error: error instanceof Error ? error.message : String(error),
     });
@@ -233,7 +245,7 @@ async function waitForPendingOrdersCleared(
   while (Date.now() - startTime < timeoutMs) {
     const hasPending = await checkPendingOrders(symbol, "");
     if (!hasPending) {
-      logWithContext("info", "All pending orders cleared", {
+      logWithContext(LogLevel.Info, "All pending orders cleared", {
         symbol,
         waitTime: Date.now() - startTime,
       });
@@ -251,7 +263,7 @@ async function waitForPendingOrdersCleared(
         );
         if (orderStatus.filled) {
           removePendingOrder(symbol, pendingOrder.orderId);
-          logWithContext("info", "Pending order filled and removed", {
+          logWithContext(LogLevel.Info, "Pending order filled and removed", {
             symbol,
             orderId: pendingOrder.orderId,
             side: pendingOrder.side,
@@ -259,7 +271,7 @@ async function waitForPendingOrdersCleared(
         }
       } catch (error) {
         // If we can't check, continue
-        logWithContext("debug", "Could not check pending order status", {
+        logWithContext(LogLevel.Debug, "Could not check pending order status", {
           symbol,
           orderId: pendingOrder.orderId,
           error: error instanceof Error ? error.message : String(error),
@@ -273,7 +285,7 @@ async function waitForPendingOrdersCleared(
     );
   }
 
-  logWithContext("warn", "Timeout waiting for pending orders to clear", {
+  logWithContext(LogLevel.Warn, "Timeout waiting for pending orders to clear", {
     symbol,
     timeout: timeoutMs,
     remainingPending: pendingOrders.get(symbol)?.length || 0,
@@ -452,7 +464,7 @@ app.get(
           ? TradingMode.Demo
           : TradingMode.Production,
         demoTrading: bybitClient.isDemoTrading(),
-        error: err.message || "Unknown error",
+        error: err.message || DEFAULT_ERROR_MESSAGE,
         details: err.response?.data || error,
       };
       return res.status(500).json(response);
@@ -547,7 +559,7 @@ async function executeTradeOrder(
         : price
       : undefined;
 
-    logWithContext("info", `Executing ${side.toLowerCase()} order`, {
+    logWithContext(LogLevel.Info, `Executing ${side.toLowerCase()} order`, {
       symbol: normalizedSymbol,
       quantity: numQuantity,
       orderType,
@@ -566,7 +578,7 @@ async function executeTradeOrder(
     });
 
     if (result.success) {
-      logWithContext("info", `${side} order executed successfully`, {
+      logWithContext(LogLevel.Info, `${side} order executed successfully`, {
         symbol: normalizedSymbol,
         orderId: result.orderId,
       });
@@ -576,7 +588,7 @@ async function executeTradeOrder(
         result,
       });
     } else {
-      logWithContext("error", `${side} order execution failed`, {
+      logWithContext(LogLevel.Error, `${side} order execution failed`, {
         symbol: normalizedSymbol,
         error: result.error,
       });
@@ -589,10 +601,14 @@ async function executeTradeOrder(
     }
   } catch (error) {
     const err = error as { message?: string };
-    logWithContext("error", `Error executing ${side.toLowerCase()} order`, {
-      error: err.message,
-      stack: err instanceof Error ? err.stack : undefined,
-    });
+    logWithContext(
+      LogLevel.Error,
+      `Error executing ${side.toLowerCase()} order`,
+      {
+        error: err.message,
+        stack: err instanceof Error ? err.stack : undefined,
+      }
+    );
     return res.status(500).json({
       status: "error",
       message: err.message || "Internal server error",
@@ -756,7 +772,9 @@ app.post(
         });
       }
 
-      logWithContext("info", "Closing position", { symbol: normalizedSymbol });
+      logWithContext(LogLevel.Info, "Closing position", {
+        symbol: normalizedSymbol,
+      });
 
       const result = await closePositionRequest(
         requestServiceConfig,
@@ -764,7 +782,7 @@ app.post(
       );
 
       if (result.success) {
-        logWithContext("info", "Position closed successfully", {
+        logWithContext(LogLevel.Info, "Position closed successfully", {
           symbol: normalizedSymbol,
           orderId: result.orderId,
         });
@@ -774,20 +792,20 @@ app.post(
           result,
         });
       } else {
-        logWithContext("error", "Failed to close position", {
+        logWithContext(LogLevel.Error, POSITION_CLOSE_ERROR, {
           symbol: normalizedSymbol,
           error: result.error,
         });
         return res.status(500).json({
           status: "error",
-          message: "Failed to close position",
+          message: POSITION_CLOSE_ERROR,
           error: result.error,
           result,
         });
       }
     } catch (error) {
       const err = error as SimpleError;
-      logWithContext("error", "Error closing position", {
+      logWithContext(LogLevel.Error, "Error closing position", {
         error: err.message,
         stack: err instanceof Error ? err.stack : undefined,
       });
@@ -931,13 +949,13 @@ app.post(
       const data = req.body as WebhookPayload;
 
       if (!data) {
-        logWithContext("warn", "Received empty webhook payload", {
+        logWithContext(LogLevel.Warn, "Received empty webhook payload", {
           ip: req.ip,
         });
         return res.status(400).json({ error: "No data received" });
       }
 
-      logWithContext("debug", "Received webhook request", {
+      logWithContext(LogLevel.Debug, "Received webhook request", {
         hasData: !!data,
         ip: req.ip,
       });
@@ -948,7 +966,7 @@ app.post(
       // 2. HMAC signature: Include X-Signature or X-Webhook-Signature header (for other webhook sources)
       const allowMissingSecret = !isProduction && isDemoTrading;
       if (!validateWebhook(req, WEBHOOK_SECRET, allowMissingSecret)) {
-        logWithContext("warn", "Webhook validation failed", {
+        logWithContext(LogLevel.Warn, "Webhook validation failed", {
           ip: req.ip,
           hasSecret: !!WEBHOOK_SECRET,
         });
@@ -960,7 +978,7 @@ app.post(
 
       if (!WEBHOOK_SECRET && !isProduction) {
         logWithContext(
-          "warn",
+          LogLevel.Warn,
           "Webhook called without WEBHOOK_SECRET configured",
           {
             ip: req.ip,
@@ -1006,7 +1024,7 @@ app.post(
           const hasPendingOrders = await checkPendingOrders(symbol, action);
           if (hasPendingOrders) {
             logWithContext(
-              "info",
+              LogLevel.Info,
               "Pending orders found, waiting for them to be filled before processing new order",
               {
                 symbol,
@@ -1023,7 +1041,7 @@ app.post(
 
             if (!pendingCleared) {
               logWithContext(
-                "warn",
+                LogLevel.Warn,
                 "Timeout waiting for pending orders to be filled, rejecting new order",
                 {
                   symbol,
@@ -1042,7 +1060,7 @@ app.post(
               };
             } else {
               logWithContext(
-                "info",
+                LogLevel.Info,
                 "Pending orders filled, proceeding with new order",
                 {
                   symbol,
@@ -1086,7 +1104,7 @@ app.post(
       });
     } catch (error) {
       const err = error as SimpleError;
-      logWithContext("error", "Error processing webhook", {
+      logWithContext(LogLevel.Error, "Error processing webhook", {
         error: err.message,
         stack: err instanceof Error ? err.stack : undefined,
         ip: req.ip,
@@ -1141,7 +1159,7 @@ async function processWebhookRequest(
     if (action !== Action.Close && quantity !== undefined) {
       const quantityValidation = validateQuantity(quantity);
       if (!quantityValidation.valid) {
-        logWithContext("warn", "Invalid quantity in webhook", {
+        logWithContext(LogLevel.Warn, "Invalid quantity in webhook", {
           symbol,
           action,
           quantity,
@@ -1160,7 +1178,7 @@ async function processWebhookRequest(
     if (price !== undefined) {
       const priceValidation = validatePrice(price);
       if (!priceValidation.valid) {
-        logWithContext("warn", "Invalid price in webhook", {
+        logWithContext(LogLevel.Warn, "Invalid price in webhook", {
           symbol,
           action,
           price,
@@ -1181,7 +1199,9 @@ async function processWebhookRequest(
     if (action === Action.Buy) {
       // Quantity is required for buy/sell actions
       if (quantity === undefined) {
-        logWithContext("warn", "Missing quantity for buy action", { symbol });
+        logWithContext(LogLevel.Warn, "Missing quantity for buy action", {
+          symbol,
+        });
         return {
           status: 400,
           body: {
@@ -1248,7 +1268,7 @@ async function processWebhookRequest(
               // Don't remove from pending yet - let the next order check see it first
               // It will be removed when the next order checks for pending orders
               logWithContext(
-                "info",
+                LogLevel.Info,
                 "Buy order completed (keeping in pending for next order check)",
                 {
                   symbol,
@@ -1263,7 +1283,7 @@ async function processWebhookRequest(
           }
           if (attempts >= maxAttempts) {
             logWithContext(
-              "warn",
+              LogLevel.Warn,
               "Market order not filled after multiple checks",
               {
                 symbol,
@@ -1275,7 +1295,7 @@ async function processWebhookRequest(
         } else if (orderType === OrderType.Limit) {
           // Limit orders - track as pending, will be checked by pending order system
           logWithContext(
-            "info",
+            LogLevel.Info,
             "Limit buy order placed, tracking as pending",
             {
               symbol,
@@ -1287,7 +1307,9 @@ async function processWebhookRequest(
     } else if (action === Action.Sell) {
       // Quantity is required for buy/sell actions
       if (quantity === undefined) {
-        logWithContext("warn", "Missing quantity for sell action", { symbol });
+        logWithContext(LogLevel.Warn, "Missing quantity for sell action", {
+          symbol,
+        });
         return {
           status: 400,
           body: {
@@ -1354,7 +1376,7 @@ async function processWebhookRequest(
               // Don't remove from pending yet - let the next order check see it first
               // It will be removed when the next order checks for pending orders
               logWithContext(
-                "info",
+                LogLevel.Info,
                 "Sell order completed (keeping in pending for next order check)",
                 {
                   symbol,
@@ -1369,7 +1391,7 @@ async function processWebhookRequest(
           }
           if (attempts >= maxAttempts) {
             logWithContext(
-              "warn",
+              LogLevel.Warn,
               "Market order not filled after multiple checks",
               {
                 symbol,
@@ -1381,7 +1403,7 @@ async function processWebhookRequest(
         } else if (orderType === OrderType.Limit) {
           // Limit orders - track as pending, will be checked by pending order system
           logWithContext(
-            "info",
+            LogLevel.Info,
             "Limit sell order placed, tracking as pending",
             {
               symbol,
@@ -1417,7 +1439,7 @@ async function processWebhookRequest(
               // Don't remove from pending yet - let the next order check see it first
               // It will be removed when the next order checks for pending orders
               logWithContext(
-                "info",
+                LogLevel.Info,
                 "Close order completed (keeping in pending for next order check)",
                 {
                   symbol,
@@ -1432,7 +1454,7 @@ async function processWebhookRequest(
           }
           if (attempts >= maxAttempts) {
             logWithContext(
-              "warn",
+              LogLevel.Warn,
               "Close order not filled after multiple checks",
               {
                 symbol,
@@ -1447,7 +1469,10 @@ async function processWebhookRequest(
         // equivalent to Buy/Sell Market order handling
       }
     } else {
-      logWithContext("warn", "Invalid action in webhook", { symbol, action });
+      logWithContext(LogLevel.Warn, "Invalid action in webhook", {
+        symbol,
+        action,
+      });
       return {
         status: 400,
         body: {
@@ -1457,7 +1482,7 @@ async function processWebhookRequest(
     }
 
     if (result.success) {
-      logWithContext("info", "Trade executed successfully", {
+      logWithContext(LogLevel.Info, "Trade executed successfully", {
         symbol,
         action,
         orderId: result.orderId,
@@ -1471,7 +1496,7 @@ async function processWebhookRequest(
         },
       };
     } else {
-      logWithContext("error", "Trade execution failed", {
+      logWithContext(LogLevel.Error, "Trade execution failed", {
         symbol,
         action,
         error: result.error,
@@ -1487,7 +1512,7 @@ async function processWebhookRequest(
     }
   } catch (error) {
     const err = error as { message?: string };
-    logWithContext("error", "Error processing webhook request", {
+    logWithContext(LogLevel.Error, "Error processing webhook request", {
       symbol,
       action,
       error: err.message,

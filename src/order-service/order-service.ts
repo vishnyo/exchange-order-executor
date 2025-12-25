@@ -7,37 +7,16 @@
  * - Limit order retry logic
  */
 
-import type {
-  PlaceOrderParams,
-  OrderResult,
-  InstrumentInfo,
-  QuantityValidation,
-  SubmitOrderData,
-  OrderStatusResponse,
-  HistoricOrderData,
-} from "./types";
-import { OrderType, OrderSide } from "./types";
+import type { QuantityValidation, BybitClientInterface } from "./types";
+import type { PlaceOrderParams, OrderResult } from "../types";
+import type { SubmitOrderData, HistoricOrderData } from "../bybit-client/types";
+import { OrderType, OrderSide, OrderStatus, LogLevel } from "../types";
 import {
   DEFAULT_RETRY_DELAY_MS,
   DEFAULT_PRICE_OFFSET,
   MAX_RETRY_ATTEMPTS,
-} from "./constants";
-import { logWithContext } from "./logger";
-
-/**
- * Interface for Bybit client operations needed by the service
- * This allows the service to work with the client without tight coupling
- */
-export interface BybitClientInterface {
-  getInstrumentInfo(symbol: string): Promise<InstrumentInfo | null>;
-  getCurrentPrice(symbol: string): Promise<number | null>;
-  getOrderStatus(orderId: string, symbol: string): Promise<OrderStatusResponse>;
-  cancelOrder(
-    orderId: string,
-    symbol: string
-  ): Promise<{ success: boolean; error?: string }>;
-  placeOrder(params: PlaceOrderParams): Promise<OrderResult>;
-}
+} from "../constants";
+import { logWithContext } from "../logger";
 
 /**
  * Order Service class
@@ -64,7 +43,7 @@ export class OrderService {
 
     // Log adjustment if quantity was changed
     if (quantityValidation.adjusted) {
-      logWithContext("info", "Quantity adjusted", {
+      logWithContext(LogLevel.Info, "Quantity adjusted", {
         symbol: params.symbol,
         reason: quantityValidation.reason,
         original: params.quantity,
@@ -115,7 +94,7 @@ export class OrderService {
       // If we can't get instrument info, proceed with original quantity
       // (might fail, but we'll let Bybit API handle the error)
       logWithContext(
-        "warn",
+        LogLevel.Warn,
         "Could not fetch instrument info, using original quantity",
         {
           symbol,
@@ -189,8 +168,8 @@ export class OrderService {
     // For Limit orders without execution data, we'll check status later in retry logic
     return (
       (isMarketOrder &&
-        (immediateStatus === "Filled" ||
-          immediateStatus === "PartiallyFilled")) ||
+        (immediateStatus === OrderStatus.Filled ||
+          immediateStatus === OrderStatus.PartiallyFilled)) ||
       hasExecutionData
     );
   }
@@ -215,7 +194,10 @@ export class OrderService {
     } else if (orderData.price && "orderStatus" in orderData) {
       // For historic orders, use price if available
       const status = (orderData as HistoricOrderData).orderStatus || "";
-      if (status === "Filled" || status === "PartiallyFilled") {
+      if (
+        status === OrderStatus.Filled ||
+        status === OrderStatus.PartiallyFilled
+      ) {
         return parseFloat(orderData.price);
       }
     }
@@ -324,7 +306,7 @@ export class OrderService {
       };
     }
 
-    logWithContext("info", "Placing limit order with retry", {
+    logWithContext(LogLevel.Info, "Placing limit order with retry", {
       symbol: validatedParams.symbol,
       side: validatedParams.side,
       quantity: validatedParams.quantity,
@@ -343,7 +325,7 @@ export class OrderService {
     // The retry will happen asynchronously after the delay
     this.handleLimitOrderRetry(orderId, params, delay, priceOffset, 0).catch(
       (error) => {
-        logWithContext("error", "Error in background retry logic", {
+        logWithContext(LogLevel.Error, "Error in background retry logic", {
           orderId,
           error: error instanceof Error ? error.message : String(error),
           stack: error instanceof Error ? error.stack : undefined,
@@ -382,7 +364,7 @@ export class OrderService {
   ): Promise<void> {
     // Prevent infinite retries
     if (attempt >= MAX_RETRY_ATTEMPTS) {
-      logWithContext("warn", "Max retry attempts reached", {
+      logWithContext(LogLevel.Warn, "Max retry attempts reached", {
         orderId,
         symbol: params.symbol,
         attempts: attempt,
@@ -392,7 +374,7 @@ export class OrderService {
     }
 
     // Step 2: Wait for delay
-    logWithContext("debug", "Waiting before checking order status", {
+    logWithContext(LogLevel.Debug, "Waiting before checking order status", {
       orderId,
       delay,
       attempt: attempt + 1,
@@ -407,7 +389,7 @@ export class OrderService {
 
     if (!orderStatus.success) {
       logWithContext(
-        "warn",
+        LogLevel.Warn,
         "Failed to get order status, proceeding with retry",
         {
           orderId,
@@ -415,7 +397,7 @@ export class OrderService {
         }
       );
     } else if (orderStatus.filled) {
-      logWithContext("info", "Order was filled, no retry needed", {
+      logWithContext(LogLevel.Info, "Order was filled, no retry needed", {
         orderId,
         filledPrice: orderStatus.filledPrice,
       });
@@ -423,9 +405,9 @@ export class OrderService {
     }
 
     // Step 4: Order not filled - cancel and place new order with adjusted price
-    logWithContext("info", "Order not filled, cancelling and retrying", {
+    logWithContext(LogLevel.Info, "Order not filled, cancelling and retrying", {
       orderId,
-      status: orderStatus.orderStatus || "Unknown",
+      status: orderStatus.orderStatus || OrderStatus.Unknown,
       attempt: attempt + 1,
       maxAttempts: MAX_RETRY_ATTEMPTS,
     });
@@ -433,7 +415,7 @@ export class OrderService {
     // Cancel the original order
     const cancelResult = await this.client.cancelOrder(orderId, params.symbol);
     if (!cancelResult.success) {
-      logWithContext("warn", "Failed to cancel order", {
+      logWithContext(LogLevel.Warn, "Failed to cancel order", {
         orderId,
         error: cancelResult.error,
         note: "Continuing anyway - order might already be cancelled",
@@ -444,10 +426,14 @@ export class OrderService {
     // Get current market price
     const currentPrice = await this.client.getCurrentPrice(params.symbol);
     if (!currentPrice) {
-      logWithContext("error", "Failed to get current market price for retry", {
-        orderId,
-        symbol: params.symbol,
-      });
+      logWithContext(
+        LogLevel.Error,
+        "Failed to get current market price for retry",
+        {
+          orderId,
+          symbol: params.symbol,
+        }
+      );
       return;
     }
 
@@ -462,16 +448,20 @@ export class OrderService {
       instrumentInfo?.tickSize
     );
 
-    logWithContext("info", "Placing new limit order with adjusted price", {
-      symbol: params.symbol,
-      side: params.side,
-      quantity: params.quantity,
-      newPrice: newPrice.toFixed(2),
-      currentPrice,
-      offsetPercent: (priceOffset * 100).toFixed(4),
-      offsetAmount: (currentPrice * priceOffset).toFixed(4),
-      attempt: attempt + 1,
-    });
+    logWithContext(
+      LogLevel.Info,
+      "Placing new limit order with adjusted price",
+      {
+        symbol: params.symbol,
+        side: params.side,
+        quantity: params.quantity,
+        newPrice: newPrice.toFixed(2),
+        currentPrice,
+        offsetPercent: (priceOffset * 100).toFixed(4),
+        offsetAmount: (currentPrice * priceOffset).toFixed(4),
+        attempt: attempt + 1,
+      }
+    );
 
     // Place new order with adjusted price (with retry logic for additional attempts)
     const retryParams: PlaceOrderParams = {
@@ -497,17 +487,21 @@ export class OrderService {
     const validatedRetryParams =
       await this.validateAndPrepareOrderParams(retryParams);
     if (!validatedRetryParams) {
-      logWithContext("error", "Failed to validate retry order parameters", {
-        originalOrderId: orderId,
-        symbol: retryParams.symbol,
-      });
+      logWithContext(
+        LogLevel.Error,
+        "Failed to validate retry order parameters",
+        {
+          originalOrderId: orderId,
+          symbol: retryParams.symbol,
+        }
+      );
       return;
     }
 
     const retryResult = await this.client.placeOrder(validatedRetryParams);
 
     if (retryResult.success && retryResult.orderId) {
-      logWithContext("info", "Retry order placed successfully", {
+      logWithContext(LogLevel.Info, "Retry order placed successfully", {
         originalOrderId: orderId,
         newOrderId: retryResult.orderId,
         attempt: attempt + 1,
@@ -522,14 +516,14 @@ export class OrderService {
           priceOffset,
           attempt + 1
         ).catch((error) => {
-          logWithContext("error", "Error in subsequent retry logic", {
+          logWithContext(LogLevel.Error, "Error in subsequent retry logic", {
             orderId: retryResult.orderId,
             error: error instanceof Error ? error.message : String(error),
           });
         });
       }
     } else {
-      logWithContext("error", "Failed to place retry order", {
+      logWithContext(LogLevel.Error, "Failed to place retry order", {
         originalOrderId: orderId,
         error: retryResult.error,
         attempt: attempt + 1,
