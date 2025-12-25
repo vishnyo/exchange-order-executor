@@ -2,7 +2,6 @@ import express, { Request, Response } from "express";
 import dotenv from "dotenv";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
-import cors from "cors";
 // Using official bybit-api SDK (handles authentication automatically)
 import { ByBitClient } from "./bybit-client/bybit-client";
 import { OrderService } from "./order-service/order-service";
@@ -103,21 +102,6 @@ process.on("SIGINT", async () => {
 });
 
 const app = express();
-
-// CORS middleware - allow requests from browser
-app.use(
-  cors({
-    origin: true, // Allow all origins (for development)
-    credentials: true,
-    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allowedHeaders: [
-      "Content-Type",
-      "Authorization",
-      "X-Signature",
-      "X-Webhook-Signature",
-    ],
-  })
-);
 
 // Security middleware
 app.use(helmet());
