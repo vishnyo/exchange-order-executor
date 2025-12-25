@@ -474,8 +474,8 @@ async function executeTradeOrder(
       typeof quantity === "string" ? parseFloat(quantity) : quantity;
 
     // Validate order type
-    const orderType = order_type || "Market";
-    const orderTypeValidation = validateOrderType(orderType);
+    const rawOrderType = order_type || "Market";
+    const orderTypeValidation = validateOrderType(rawOrderType);
     if (!orderTypeValidation.valid) {
       return res.status(400).json({
         status: "error",
@@ -483,6 +483,11 @@ async function executeTradeOrder(
         error: orderTypeValidation.error,
       });
     }
+
+    // Normalize order type to ensure consistent capitalization
+    // Validator accepts lowercase, but we need capitalized for comparisons
+    const orderType =
+      rawOrderType.toLowerCase() === "limit" ? "Limit" : "Market";
 
     // Validate price for Limit orders
     if (orderType === "Limit") {
@@ -1088,8 +1093,11 @@ async function processWebhookRequest(
           : undefined;
 
     // If price is provided, it's a Limit order, otherwise Market
-    const orderType =
-      data.price !== undefined ? "Limit" : data.order_type || "Market";
+    // Normalize order_type to ensure consistent capitalization
+    const rawOrderType = data.order_type || "Market";
+    const normalizedOrderType =
+      rawOrderType.toLowerCase() === "limit" ? "Limit" : "Market";
+    const orderType = data.price !== undefined ? "Limit" : normalizedOrderType;
     const price =
       data.price !== undefined
         ? typeof data.price === "string"
@@ -1355,25 +1363,53 @@ async function processWebhookRequest(
       // This ensures the next order in queue will see it as pending
       if (result.success && result.orderId) {
         trackPendingOrder(symbol, result.orderId, "Sell"); // Close uses opposite side
-      }
 
-      // Track close order if successful (for completion checking)
-      if (result.success && result.orderId) {
-        // Wait for close order to complete
+        // Close orders are always Market orders (closePosition() always uses Market order type)
+        // Structure matches Buy/Sell Market order handling for consistency
+        // Note: No Limit branch needed since closePosition() always executes as Market
+        // This is equivalent to: if (WAIT_FOR_ORDER_COMPLETION && orderType === "Market")
         if (WAIT_FOR_ORDER_COMPLETION) {
-          await new Promise((resolve) => setTimeout(resolve, 2000));
-          const orderStatus = await bybitClient.getOrderStatus(
-            result.orderId,
-            symbol
-          );
-          if (orderStatus.filled) {
-            removePendingOrder(symbol, result.orderId);
-            logWithContext("info", "Close order completed", {
-              symbol,
-              orderId: result.orderId,
-            });
+          // Close orders are always Market orders, so we always wait (like Market buy/sell)
+          let attempts = 0;
+          const maxAttempts = 10; // Check up to 10 times (10 seconds max)
+          while (attempts < maxAttempts) {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            const orderStatus = await bybitClient.getOrderStatus(
+              result.orderId,
+              symbol
+            );
+            if (orderStatus.filled) {
+              // Don't remove from pending yet - let the next order check see it first
+              // It will be removed when the next order checks for pending orders
+              logWithContext(
+                "info",
+                "Close order completed (keeping in pending for next order check)",
+                {
+                  symbol,
+                  orderId: result.orderId,
+                  attempts: attempts + 1,
+                  note: "Order will be removed when next order checks for pending orders",
+                }
+              );
+              break;
+            }
+            attempts++;
+          }
+          if (attempts >= maxAttempts) {
+            logWithContext(
+              "warn",
+              "Close order not filled after multiple checks",
+              {
+                symbol,
+                orderId: result.orderId,
+                note: "Order remains tracked as pending",
+              }
+            );
           }
         }
+        // Note: No "else if (orderType === 'Limit')" branch needed here because
+        // closePosition() always executes as Market order, so this structure is
+        // equivalent to Buy/Sell Market order handling
       }
     } else {
       logWithContext("warn", "Invalid action in webhook", { symbol, action });
