@@ -12,7 +12,7 @@ import {
   checkOrderStatusRequest,
 } from "./request-service/request-service";
 import { validateWebhook } from "./webhook-validator";
-import type { WebhookPayload, SimpleError } from "./types";
+import type { WebhookPayload, SimpleError, PlaceOrderParams } from "./types";
 import { OrderType, OrderSide, Action, TradingMode } from "./types";
 import { LogLevel } from "./logger/types";
 import { setupSwagger } from "./swagger";
@@ -167,6 +167,22 @@ queueManager.setOrderStatusChecker(
   },
   async (symbol: string) => {
     return await bybitClient.getOpenOrders(symbol);
+  }
+);
+
+// Configure queue manager with order operations for retry logic
+queueManager.setOrderOperations(
+  async (params: PlaceOrderParams) => {
+    return await placeOrderRequest(requestServiceConfig, params);
+  },
+  async (orderId: string, symbol: string) => {
+    return await bybitClient.cancelOrder(orderId, symbol);
+  },
+  async (symbol: string) => {
+    return await bybitClient.getCurrentPrice(symbol);
+  },
+  async (symbol: string) => {
+    return await bybitClient.getInstrumentInfo(symbol);
   }
 );
 
@@ -615,7 +631,16 @@ async function processWebhookRequest(
       // Track order IMMEDIATELY after placement (before checking if filled)
       // This ensures the next order in queue will see it as pending
       if (result.success && result.orderId) {
-        queueManager.trackOrder(symbol, action, result.orderId, OrderSide.Buy);
+        queueManager.trackOrder(symbol, action, result.orderId, OrderSide.Buy, {
+          symbol,
+          side: OrderSide.Buy,
+          orderType,
+          quantity,
+          price: orderType === OrderType.Limit ? price : undefined,
+          stopLoss: data.stop_loss,
+          takeProfit: data.take_profit,
+          limitOrderRetry,
+        });
 
         // For Market orders, wait for them to fill before returning
         // IMPORTANT: Do NOT remove from pending here - let the next order check see it first
@@ -723,7 +748,16 @@ async function processWebhookRequest(
       // Track order IMMEDIATELY after placement (before checking if filled)
       // This ensures the next order in queue will see it as pending
       if (result.success && result.orderId) {
-        queueManager.trackOrder(symbol, action, result.orderId, OrderSide.Sell);
+        queueManager.trackOrder(symbol, action, result.orderId, OrderSide.Sell, {
+          symbol,
+          side: OrderSide.Sell,
+          orderType,
+          quantity,
+          price: orderType === OrderType.Limit ? price : undefined,
+          stopLoss: data.stop_loss,
+          takeProfit: data.take_profit,
+          limitOrderRetry,
+        });
 
         // For Market orders, wait for them to fill before returning
         // IMPORTANT: Do NOT remove from pending here - let the next order check see it first
@@ -785,6 +819,7 @@ async function processWebhookRequest(
       // Track close order IMMEDIATELY after placement (before checking if filled)
       // This ensures the next order in queue will see it as pending
       if (result.success && result.orderId) {
+        // Close orders are always Market orders, so no retry params needed
         queueManager.trackOrder(symbol, action, result.orderId, OrderSide.Sell); // Close uses opposite side
 
         // Close orders are always Market orders (closePosition() always uses Market order type)

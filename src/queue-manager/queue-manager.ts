@@ -13,13 +13,19 @@ import {
   BYBIT_SUCCESS_CODE,
 } from "../constants";
 import type { QueuedRequest } from "./types";
-import { QueueStatus, OrderSide } from "../types";
+import { QueueStatus, OrderSide, OrderType } from "../types";
+import type { PlaceOrderParams, OrderResult } from "../types";
 import { LogLevel } from "../logger/types";
 import type { OrderStatusResponse } from "../bybit-client/types";
 import type {
   WebSocketService,
   OrderUpdateEvent,
 } from "../websocket/websocket-service";
+import {
+  DEFAULT_RETRY_DELAY_MS,
+  DEFAULT_PRICE_OFFSET,
+  MAX_RETRY_ATTEMPTS,
+} from "../constants";
 
 /**
  * Queue Manager class for managing symbol-specific request queues
@@ -36,14 +42,122 @@ export class QueueManager {
     retCode: number;
     result?: { list?: unknown[] };
   }>;
+  private placeOrderFn?: (params: PlaceOrderParams) => Promise<OrderResult>;
+  private cancelOrderFn?: (
+    orderId: string,
+    symbol: string
+  ) => Promise<{ success: boolean; error?: string }>;
+  private getCurrentPriceFn?: (symbol: string) => Promise<number | null>;
+  private getInstrumentInfoFn?: (symbol: string) => Promise<{
+    tickSize?: string;
+  } | null>;
   private wsService?: WebSocketService;
   private useWebSocket: boolean = false;
+  private lastRetryTime: Map<string, number> = new Map(); // Track last retry time per order ID
+  private retryInProgress: Set<string> = new Set(); // Track orders currently being retried to prevent duplicate retries
 
   constructor() {
     // Cleanup old queues periodically to prevent memory leaks
     setInterval(() => {
       this.cleanupOldQueues();
     }, QUEUE_CLEANUP_INTERVAL_MS);
+
+    // Periodically check and retry all unfilled orders (first, middle, and last)
+    setInterval(() => {
+      this.retryAllUnfilledOrders().catch((error) => {
+        logWithContext(LogLevel.Error, "Error in retryAllUnfilledOrders", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }, ORDER_COMPLETION_CHECK_INTERVAL_MS);
+  }
+
+  /**
+   * Retry all unfilled orders across all symbols (first, middle, and last)
+   * This is called periodically to ensure all orders are actively retried
+   */
+  private async retryAllUnfilledOrders(): Promise<void> {
+    if (
+      !this.checkOrderStatusFn ||
+      !this.placeOrderFn ||
+      !this.cancelOrderFn ||
+      !this.getCurrentPriceFn
+    ) {
+      return;
+    }
+
+    // Iterate through all symbol queues
+    for (const [symbol, queue] of this.symbolQueues.entries()) {
+      // Get all unfilled orders (completed orders that haven't been filled yet)
+      const unfilledOrders = queue.filter(
+        (req) =>
+          req.orderId &&
+          req.orderFilled === false &&
+          req.status === QueueStatus.Completed &&
+          req.orderParams && // Only retry if we have order params
+          req.orderParams.orderType === OrderType.Limit && // Only limit orders
+          req.orderParams.price // Must have a price
+      );
+
+      for (const request of unfilledOrders) {
+        if (!request.orderId || !request.orderParams) continue;
+
+        try {
+          // Check if order is already filled
+          const orderStatus = await this.checkOrderStatusFn(
+            request.orderId,
+            symbol
+          );
+          if (orderStatus.filled) {
+            this.markOrderFilled(symbol, request.orderId);
+            continue;
+          }
+
+          // Check retry configuration
+          const retryConfig = request.orderParams.limitOrderRetry || {
+            enabled: true,
+            priceOffset: DEFAULT_PRICE_OFFSET,
+          };
+
+          if (!retryConfig.enabled) {
+            continue;
+          }
+
+          const delay = retryConfig.checkDelayMs || DEFAULT_RETRY_DELAY_MS;
+          const lastRetry = this.lastRetryTime.get(request.orderId) || 0;
+          const timeSinceLastRetry = Date.now() - lastRetry;
+
+          // Only retry if enough time has passed since last retry (or first time)
+          if (timeSinceLastRetry >= delay) {
+            // Store old order ID before retry (it may change after retryPendingOrder)
+            const oldOrderIdBeforeRetry = request.orderId;
+            // Retry the order with adjusted price (this will update request.orderId if successful)
+            await this.retryPendingOrder(
+              symbol,
+              request.orderId,
+              request.orderParams
+            );
+            // Update last retry time - use the request object directly (it's updated by retryPendingOrder)
+            if (request.orderId) {
+              this.lastRetryTime.set(request.orderId, Date.now());
+              // Clean up old order ID from retry tracking if order ID changed after retry
+              if (
+                oldOrderIdBeforeRetry &&
+                request.orderId !== oldOrderIdBeforeRetry
+              ) {
+                this.lastRetryTime.delete(oldOrderIdBeforeRetry);
+              }
+            }
+          }
+        } catch (error) {
+          logWithContext(LogLevel.Debug, "Error retrying unfilled order", {
+            symbol,
+            orderId: request.orderId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    }
   }
 
   /**
@@ -62,6 +176,30 @@ export class QueueManager {
   ): void {
     this.checkOrderStatusFn = checkOrderStatusFn;
     this.checkOpenOrdersFn = checkOpenOrdersFn;
+  }
+
+  /**
+   * Set functions for order operations (dependency injection for retry logic)
+   * @param placeOrderFn - Function to place an order
+   * @param cancelOrderFn - Function to cancel an order
+   * @param getCurrentPriceFn - Function to get current market price
+   * @param getInstrumentInfoFn - Function to get instrument info (for tick size)
+   */
+  setOrderOperations(
+    placeOrderFn: (params: PlaceOrderParams) => Promise<OrderResult>,
+    cancelOrderFn: (
+      orderId: string,
+      symbol: string
+    ) => Promise<{ success: boolean; error?: string }>,
+    getCurrentPriceFn: (symbol: string) => Promise<number | null>,
+    getInstrumentInfoFn: (
+      symbol: string
+    ) => Promise<{ tickSize?: string } | null>
+  ): void {
+    this.placeOrderFn = placeOrderFn;
+    this.cancelOrderFn = cancelOrderFn;
+    this.getCurrentPriceFn = getCurrentPriceFn;
+    this.getInstrumentInfoFn = getInstrumentInfoFn;
   }
 
   /**
@@ -171,11 +309,15 @@ export class QueueManager {
       resolve: () => {}, // No-op - we don't need to resolve anything
       reject: (error) => {
         // Log error but don't throw
-        logWithContext(LogLevel.Error, "Error processing queued order request", {
-          symbol,
-          action,
-          error: error instanceof Error ? error.message : String(error),
-        });
+        logWithContext(
+          LogLevel.Error,
+          "Error processing queued order request",
+          {
+            symbol,
+            action,
+            error: error instanceof Error ? error.message : String(error),
+          }
+        );
       },
       handler,
       timestamp: Date.now(),
@@ -286,12 +428,14 @@ export class QueueManager {
    * @param action - Order action
    * @param orderId - Order ID to record
    * @param orderSide - Order side (Buy/Sell)
+   * @param orderParams - Original order parameters (for retry logic)
    */
   trackOrder(
     symbol: string,
     action: string,
     orderId: string,
-    orderSide: OrderSide
+    orderSide: OrderSide,
+    orderParams?: PlaceOrderParams
   ): void {
     const queue = this.symbolQueues.get(symbol) || [];
     const currentRequest = queue.find(
@@ -301,6 +445,7 @@ export class QueueManager {
       currentRequest.orderId = orderId;
       currentRequest.orderSide = orderSide;
       currentRequest.orderFilled = false; // Initially not filled
+      currentRequest.orderParams = orderParams; // Store params for retry logic
       logWithContext(LogLevel.Info, "Order tracked in queue", {
         symbol,
         action,
@@ -353,10 +498,16 @@ export class QueueManager {
     const request = queue.find((req) => req.orderId === orderId);
     if (request) {
       request.orderFilled = true;
+      // Clean up retry tracking for this order
+      this.lastRetryTime.delete(orderId);
       logWithContext(LogLevel.Info, "Order marked as filled in queue", {
         symbol,
         orderId,
       });
+
+      // Immediately trigger processing of next order in queue (don't wait for interval)
+      // This ensures the next order is placed immediately when the current one is filled
+      setImmediate(() => this.processNextInQueue(symbol));
     }
   }
 
@@ -371,6 +522,8 @@ export class QueueManager {
     if (request) {
       // Mark as "filled" from queue perspective (cleared, won't block next order)
       request.orderFilled = true;
+      // Clean up retry tracking for this order
+      this.lastRetryTime.delete(orderId);
       logWithContext(
         LogLevel.Info,
         "Order marked as canceled/cleared in queue",
@@ -380,6 +533,10 @@ export class QueueManager {
           note: "Order was canceled externally, allowing next order to proceed",
         }
       );
+
+      // Immediately trigger processing of next order in queue (don't wait for interval)
+      // This ensures the next order is placed immediately when the current one is canceled
+      setImmediate(() => this.processNextInQueue(symbol));
     }
   }
 
@@ -501,7 +658,10 @@ export class QueueManager {
     if (this.checkOpenOrdersFn) {
       try {
         const openOrdersResult = await this.checkOpenOrdersFn(symbol);
-        if (openOrdersResult && openOrdersResult.retCode === 0) {
+        if (
+          openOrdersResult &&
+          openOrdersResult.retCode === BYBIT_SUCCESS_CODE
+        ) {
           const orderList = openOrdersResult.result?.list || [];
           return orderList.length > 0;
         }
@@ -517,7 +677,250 @@ export class QueueManager {
   }
 
   /**
+   * Calculate price with offset for retry
+   * @param currentPrice - Current market price
+   * @param priceOffset - Price offset percentage (e.g., 0.0001 = 0.01%)
+   * @param side - Order side (Buy or Sell)
+   * @param tickSize - Optional tick size for rounding
+   * @returns New price with offset applied
+   */
+  private calculatePriceWithOffset(
+    currentPrice: number,
+    priceOffset: number,
+    side: OrderSide,
+    tickSize?: string
+  ): number {
+    // Calculate new price: current price + percentage offset
+    // For Buy orders, we want to buy at a slightly higher price (more aggressive)
+    // For Sell orders, we want to sell at a slightly lower price (more aggressive)
+    const offsetAmount = currentPrice * priceOffset;
+    let newPrice: number;
+    if (side === OrderSide.Buy) {
+      newPrice = currentPrice + offsetAmount;
+    } else {
+      newPrice = currentPrice - offsetAmount;
+    }
+
+    // Round price to valid tickSize if available
+    if (tickSize) {
+      const tick = parseFloat(tickSize);
+      if (tick > 0) {
+        newPrice = Math.round(newPrice / tick) * tick;
+        const decimals = tickSize.includes(".")
+          ? tickSize.split(".")[1].length
+          : 0;
+        newPrice = parseFloat(newPrice.toFixed(decimals));
+      }
+    }
+
+    return newPrice;
+  }
+
+  /**
+   * Retry a pending limit order with price offset adjustment
+   * @param symbol - Trading symbol
+   * @param orderId - Order ID to retry
+   * @param orderParams - Original order parameters
+   * @returns true if order was filled, false otherwise
+   */
+  private async retryPendingOrder(
+    symbol: string,
+    orderId: string,
+    orderParams: PlaceOrderParams
+  ): Promise<boolean> {
+    // Prevent duplicate retries for the same order ID
+    const retryKey = `${symbol}:${orderId}`;
+    if (this.retryInProgress.has(retryKey)) {
+      logWithContext(LogLevel.Debug, "Retry already in progress for order", {
+        symbol,
+        orderId,
+        note: "Skipping duplicate retry request",
+      });
+      return false;
+    }
+
+    this.retryInProgress.add(retryKey);
+
+    try {
+      if (
+        !this.checkOrderStatusFn ||
+        !this.placeOrderFn ||
+        !this.cancelOrderFn ||
+        !this.getCurrentPriceFn
+      ) {
+        return false;
+      }
+
+      // Only retry limit orders
+      if (orderParams.orderType !== OrderType.Limit || !orderParams.price) {
+        return false;
+      }
+
+      // Get retry configuration
+      const retryConfig = orderParams.limitOrderRetry || {
+        enabled: true,
+        checkDelayMs: DEFAULT_RETRY_DELAY_MS,
+        priceOffset: DEFAULT_PRICE_OFFSET,
+      };
+
+      if (!retryConfig.enabled) {
+        return false;
+      }
+
+      const priceOffset = retryConfig.priceOffset || DEFAULT_PRICE_OFFSET;
+
+      // Check if order is already filled
+      const orderStatus = await this.checkOrderStatusFn(orderId, symbol);
+      if (orderStatus.filled) {
+        this.markOrderFilled(symbol, orderId);
+        return true;
+      }
+
+      // Cancel the original order
+      const cancelResult = await this.cancelOrderFn(orderId, symbol);
+      if (!cancelResult.success) {
+        logWithContext(LogLevel.Warn, "Failed to cancel order for retry", {
+          orderId,
+          symbol,
+          error: cancelResult.error,
+          note: "Continuing anyway - order might already be cancelled",
+        });
+      }
+
+      // Get current market price
+      const currentPrice = await this.getCurrentPriceFn(symbol);
+      if (!currentPrice) {
+        logWithContext(
+          LogLevel.Error,
+          "Failed to get current market price for retry",
+          {
+            orderId,
+            symbol,
+          }
+        );
+        return false;
+      }
+
+      // Get instrument info for tick size
+      const instrumentInfo = this.getInstrumentInfoFn
+        ? await this.getInstrumentInfoFn(symbol)
+        : null;
+
+      // Calculate new price with offset
+      const newPrice = this.calculatePriceWithOffset(
+        currentPrice,
+        priceOffset,
+        orderParams.side,
+        instrumentInfo?.tickSize
+      );
+
+      logWithContext(
+        LogLevel.Info,
+        "Retrying pending order with adjusted price",
+        {
+          symbol,
+          originalOrderId: orderId,
+          side: orderParams.side,
+          quantity: orderParams.quantity,
+          originalPrice: orderParams.price,
+          newPrice: newPrice.toFixed(2),
+          currentPrice,
+          offsetPercent: (priceOffset * 100).toFixed(4),
+        }
+      );
+
+      // Place new order with adjusted price
+      const retryParams: PlaceOrderParams = {
+        ...orderParams,
+        price: newPrice,
+        limitOrderRetry: { enabled: false }, // Disable retry for the retry order itself
+      };
+
+      const retryResult = await this.placeOrderFn(retryParams);
+
+      if (retryResult.success && retryResult.orderId) {
+        // Update the tracked order ID in the queue
+        const queueAfterRetry = this.symbolQueues.get(symbol) || [];
+        const requestAfterRetry = queueAfterRetry.find(
+          (req) => req.orderId === orderId
+        );
+        if (requestAfterRetry) {
+          const oldOrderId = orderId;
+          const newOrderId = retryResult.orderId;
+
+          // Clean up old order ID from retry tracking
+          this.lastRetryTime.delete(oldOrderId);
+          // Also clean up the retry key for the old order ID
+          this.retryInProgress.delete(`${symbol}:${oldOrderId}`);
+
+          // Update to new order ID
+          requestAfterRetry.orderId = newOrderId;
+
+          // IMPORTANT: Track the new order ID (subscribe to WebSocket updates, etc.)
+          // This ensures the new retry order is properly monitored
+          if (this.useWebSocket && this.wsService) {
+            this.wsService.subscribeToOrder(
+              newOrderId,
+              (event: OrderUpdateEvent) => {
+                if (event.filled) {
+                  logWithContext(
+                    LogLevel.Info,
+                    "Retried order filled via WebSocket",
+                    {
+                      symbol,
+                      orderId: newOrderId,
+                      status: event.status,
+                      filledQty: event.filledQty,
+                      avgPrice: event.avgPrice,
+                    }
+                  );
+                  this.markOrderFilled(symbol, newOrderId);
+                } else if (
+                  event.status === "Cancelled" ||
+                  event.status === "Rejected" ||
+                  event.status === "Canceled"
+                ) {
+                  this.markOrderCanceled(symbol, newOrderId);
+                  logWithContext(
+                    LogLevel.Info,
+                    "Retried order canceled/rejected via WebSocket",
+                    {
+                      symbol,
+                      orderId: newOrderId,
+                      status: event.status,
+                      note: "Order cleared from queue, next order can proceed",
+                    }
+                  );
+                }
+              }
+            );
+          }
+
+          logWithContext(LogLevel.Info, "Order retried successfully", {
+            symbol,
+            originalOrderId: oldOrderId,
+            newOrderId: newOrderId,
+          });
+        }
+        return false; // Not filled yet, but retry was successful
+      } else {
+        logWithContext(LogLevel.Error, "Failed to retry order", {
+          symbol,
+          originalOrderId: orderId,
+          error: retryResult.error,
+        });
+        return false;
+      }
+    } finally {
+      // Always remove from retryInProgress, even if an error occurred
+      this.retryInProgress.delete(retryKey);
+    }
+  }
+
+  /**
    * Wait for pending orders to be cleared (filled or cancelled)
+   * Note: Active retry logic is now handled by retryAllUnfilledOrders() which runs periodically
+   * This method still checks for pending orders but relies on the periodic retry for retries
    * @param symbol - Trading symbol
    * @param timeoutMs - Maximum time to wait
    * @returns true if pending orders cleared, false if timeout
@@ -554,65 +957,91 @@ export class QueueManager {
         return true;
       }
 
-      // Only poll REST API if WebSocket is not available or not connected
-      // WebSocket will automatically update orderFilled status via callbacks
-      if (!this.useWebSocket || !this.wsService?.isWebSocketConnected()) {
-        // Fallback to REST API polling
-        const queue = this.symbolQueues.get(symbol) || [];
-        const unfilledOrders = queue.filter(
-          (req) =>
-            req.orderId &&
-            req.orderFilled === false &&
-            req.status === QueueStatus.Completed
-        );
+      // Get pending orders and actively retry them with price offsets
+      const queue = this.symbolQueues.get(symbol) || [];
+      const unfilledOrders = queue.filter(
+        (req) =>
+          req.orderId &&
+          req.orderFilled === false &&
+          req.status === QueueStatus.Completed &&
+          req.orderParams // Only retry if we have order params
+      );
 
-        for (const request of unfilledOrders) {
-          if (!request.orderId) continue;
-          try {
-            const orderStatus = await this.checkOrderStatusFn(
-              request.orderId,
-              symbol
-            );
-            if (orderStatus.filled) {
-              this.markOrderFilled(symbol, request.orderId);
-              logWithContext(LogLevel.Info, "Pending order filled and marked", {
-                symbol,
-                orderId: request.orderId,
-                side: request.orderSide,
-                method: "REST API polling",
-              });
-            } else if (
-              orderStatus.orderStatus === "Cancelled" ||
-              orderStatus.orderStatus === "Rejected" ||
-              orderStatus.orderStatus === "Canceled"
-            ) {
-              // Order was canceled or rejected externally - mark as cleared
-              this.markOrderCanceled(symbol, request.orderId);
-              logWithContext(
-                LogLevel.Info,
-                "Pending order canceled/rejected and cleared",
-                {
-                  symbol,
-                  orderId: request.orderId,
-                  side: request.orderSide,
-                  status: orderStatus.orderStatus,
-                  method: "REST API polling",
-                  note: "Order was canceled externally, allowing next order to proceed",
-                }
-              );
-            }
-          } catch (error) {
-            // If we can't check, continue
-            logWithContext(
-              LogLevel.Debug,
-              "Could not check pending order status",
-              {
-                symbol,
-                orderId: request.orderId,
-                error: error instanceof Error ? error.message : String(error),
-              }
-            );
+      for (const request of unfilledOrders) {
+        if (!request.orderId || !request.orderParams) continue;
+
+        try {
+          // Check if order is filled
+          const orderStatus = await this.checkOrderStatusFn!(
+            request.orderId,
+            symbol
+          );
+          if (orderStatus.filled) {
+            this.markOrderFilled(symbol, request.orderId);
+            logWithContext(LogLevel.Info, "Pending order filled and marked", {
+              symbol,
+              orderId: request.orderId,
+              side: request.orderSide,
+            });
+            // markOrderFilled already triggers processNextInQueue, so we can continue
+            // Break out of the loop to avoid waiting for interval - we want immediate progression
+            break;
           }
+
+          // If order is not filled and it's a limit order, retry it with price offset
+          if (
+            request.orderParams.orderType === OrderType.Limit &&
+            request.orderParams.price &&
+            this.placeOrderFn &&
+            this.cancelOrderFn
+          ) {
+            const retryConfig =
+              request.orderParams.limitOrderRetry ||
+              (request.orderParams.orderType === OrderType.Limit
+                ? { enabled: true, priceOffset: DEFAULT_PRICE_OFFSET }
+                : undefined);
+
+            if (retryConfig?.enabled) {
+              const delay = retryConfig.checkDelayMs || DEFAULT_RETRY_DELAY_MS;
+              const lastRetry = this.lastRetryTime.get(request.orderId) || 0;
+              const timeSinceLastRetry = Date.now() - lastRetry;
+
+              // Only retry if enough time has passed since last retry (or first time)
+              if (timeSinceLastRetry >= delay) {
+                const oldOrderId = request.orderId;
+                // Retry the order with adjusted price
+                await this.retryPendingOrder(
+                  symbol,
+                  request.orderId,
+                  request.orderParams
+                );
+
+                // Update last retry time for the new order ID (retryPendingOrder updates request.orderId)
+                // Re-fetch the request from queue to get the updated orderId
+                const queueAfterRetry = this.symbolQueues.get(symbol) || [];
+                const requestAfterRetry = queueAfterRetry.find(
+                  (req) =>
+                    req.status === QueueStatus.Completed &&
+                    req.orderParams === request.orderParams &&
+                    req.orderFilled === false &&
+                    (req.orderId === oldOrderId || req.orderId !== oldOrderId) // Match by params, not orderId
+                );
+                if (requestAfterRetry?.orderId) {
+                  this.lastRetryTime.set(requestAfterRetry.orderId, Date.now());
+                }
+              }
+            }
+          }
+        } catch (error) {
+          logWithContext(
+            LogLevel.Debug,
+            "Could not check/retry pending order",
+            {
+              symbol,
+              orderId: request.orderId,
+              error: error instanceof Error ? error.message : String(error),
+            }
+          );
         }
       }
 
