@@ -149,14 +149,6 @@ export interface WebhookPayload extends Partial<TradingViewPlaceholders> {
   };
 }
 
-// Pending Order Types
-export interface PendingOrder {
-  symbol: string;
-  orderId: string;
-  side: OrderSide;
-  timestamp: number;
-}
-
 // Generic Error Types
 export interface GenericError {
   message?: string;

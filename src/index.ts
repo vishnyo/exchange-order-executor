@@ -15,7 +15,6 @@ import type {
   WebhookPayload,
   VerifyBybitSuccessResponse,
   VerifyBybitErrorResponse,
-  PendingOrder,
   ServerTimeResponse,
   GenericError,
   SimpleError,
@@ -167,167 +166,15 @@ if (isProduction && !WEBHOOK_SECRET) {
   );
 }
 
-// Request queue per symbol to prevent concurrent processing
-// This ensures only one webhook for a symbol is processed at a time
-
-// Track pending orders per symbol (orders that are placed but not yet filled)
-// Type imported from types.ts
-
-const pendingOrders: Map<string, PendingOrder[]> = new Map();
-
-// Cleanup old pending orders periodically
-setInterval(() => {
-  const now = Date.now();
-  for (const [symbol, pending] of pendingOrders.entries()) {
-    const filtered = pending.filter(
-      (order) => now - order.timestamp < ORDER_COMPLETION_MAX_WAIT_MS
-    );
-    if (filtered.length === 0) {
-      pendingOrders.delete(symbol);
-    } else {
-      pendingOrders.set(symbol, filtered);
-    }
+// Configure queue manager with order status checkers
+queueManager.setOrderStatusChecker(
+  async (orderId: string, symbol: string) => {
+    return await checkOrderStatusRequest(requestServiceConfig, orderId, symbol);
+  },
+  async (symbol: string) => {
+    return await bybitClient.getOpenOrders(symbol);
   }
-}, QUEUE_CLEANUP_INTERVAL_MS);
-
-/**
- * Check if there are pending orders for a symbol
- * @param symbol - Trading symbol
- * @param action - Order action (buy/sell)
- * @returns true if there are pending orders, false otherwise
- */
-async function checkPendingOrders(
-  symbol: string,
-  _action: string
-): Promise<boolean> {
-  const pending = pendingOrders.get(symbol) || [];
-  if (pending.length === 0) {
-    return false;
-  }
-
-  // Check if we have any pending orders
-  // Note: We don't remove filled orders here - that happens in waitForPendingOrdersCleared
-  // This ensures the next order in queue will see the previous order as pending
-  if (pending.length > 0) {
-    return true;
-  }
-
-  // Also check for open orders via Bybit API (in case we missed tracking some)
-  try {
-    const openOrdersResult = await bybitClient.getOpenOrders(symbol);
-    if (openOrdersResult && openOrdersResult.retCode === 0) {
-      const orderList =
-        (openOrdersResult.result as { list?: unknown[] })?.list || [];
-      return orderList.length > 0;
-    }
-  } catch (error) {
-    logWithContext(LogLevel.Warn, "Failed to check open orders", {
-      symbol,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-
-  return false;
-}
-
-/**
- * Wait for pending orders to be cleared (filled or cancelled)
- * @param symbol - Trading symbol
- * @param timeoutMs - Maximum time to wait
- * @returns true if pending orders cleared, false if timeout
- */
-async function waitForPendingOrdersCleared(
-  symbol: string,
-  timeoutMs: number
-): Promise<boolean> {
-  const startTime = Date.now();
-
-  while (Date.now() - startTime < timeoutMs) {
-    const hasPending = await checkPendingOrders(symbol, "");
-    if (!hasPending) {
-      logWithContext(LogLevel.Info, "All pending orders cleared", {
-        symbol,
-        waitTime: Date.now() - startTime,
-      });
-      return true;
-    }
-
-    // Check individual pending orders and remove filled ones
-    const pending = pendingOrders.get(symbol) || [];
-    for (const pendingOrder of pending) {
-      try {
-        const orderStatus = await checkOrderStatusRequest(
-          requestServiceConfig,
-          pendingOrder.orderId,
-          symbol
-        );
-        if (orderStatus.filled) {
-          removePendingOrder(symbol, pendingOrder.orderId);
-          logWithContext(LogLevel.Info, "Pending order filled and removed", {
-            symbol,
-            orderId: pendingOrder.orderId,
-            side: pendingOrder.side,
-          });
-        }
-      } catch (error) {
-        // If we can't check, continue
-        logWithContext(LogLevel.Debug, "Could not check pending order status", {
-          symbol,
-          orderId: pendingOrder.orderId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-
-    // Wait before checking again
-    await new Promise((resolve) =>
-      setTimeout(resolve, ORDER_COMPLETION_CHECK_INTERVAL_MS)
-    );
-  }
-
-  logWithContext(LogLevel.Warn, "Timeout waiting for pending orders to clear", {
-    symbol,
-    timeout: timeoutMs,
-    remainingPending: pendingOrders.get(symbol)?.length || 0,
-  });
-  return false;
-}
-
-/**
- * Track an order as pending
- * @param symbol - Trading symbol
- * @param orderId - Order ID
- * @param side - Order side (Buy/Sell)
- */
-function trackPendingOrder(
-  symbol: string,
-  orderId: string,
-  side: OrderSide
-): void {
-  const pending = pendingOrders.get(symbol) || [];
-  pending.push({
-    symbol,
-    orderId,
-    side,
-    timestamp: Date.now(),
-  });
-  pendingOrders.set(symbol, pending);
-}
-
-/**
- * Remove a pending order (when filled or cancelled)
- * @param symbol - Trading symbol
- * @param orderId - Order ID to remove
- */
-function removePendingOrder(symbol: string, orderId: string): void {
-  const pending = pendingOrders.get(symbol) || [];
-  const filtered = pending.filter((order) => order.orderId !== orderId);
-  if (filtered.length === 0) {
-    pendingOrders.delete(symbol);
-  } else {
-    pendingOrders.set(symbol, filtered);
-  }
-}
+);
 
 /**
  * @swagger
@@ -1021,7 +868,7 @@ app.post(
         async () => {
           // Check for pending orders BEFORE processing this order
           // This ensures the second order only executes if the first one was filled
-          const hasPendingOrders = await checkPendingOrders(symbol, action);
+          const hasPendingOrders = await queueManager.hasPendingOrders(symbol);
           if (hasPendingOrders) {
             logWithContext(
               LogLevel.Info,
@@ -1034,10 +881,11 @@ app.post(
             );
 
             // Wait for pending orders to be filled (with timeout)
-            const pendingCleared = await waitForPendingOrdersCleared(
-              symbol,
-              PENDING_ORDER_CHECK_TIMEOUT_MS
-            );
+            const pendingCleared =
+              await queueManager.waitForPendingOrdersCleared(
+                symbol,
+                PENDING_ORDER_CHECK_TIMEOUT_MS
+              );
 
             if (!pendingCleared) {
               logWithContext(
@@ -1077,15 +925,8 @@ app.post(
             symbol
           );
 
-          // Update queue with order ID if order was placed successfully
-          if (webhookResult.body && typeof webhookResult.body === "object") {
-            const body = webhookResult.body as {
-              result?: { orderId?: string };
-            };
-            if (body.result?.orderId) {
-              queueManager.updateOrderId(symbol, action, body.result.orderId);
-            }
-          }
+          // Order tracking is already handled in processWebhookRequest
+          // when orders are placed, so no need to update here
 
           return webhookResult;
         },
@@ -1248,7 +1089,7 @@ async function processWebhookRequest(
       // Track order IMMEDIATELY after placement (before checking if filled)
       // This ensures the next order in queue will see it as pending
       if (result.success && result.orderId) {
-        trackPendingOrder(symbol, result.orderId, OrderSide.Buy);
+        queueManager.trackOrder(symbol, action, result.orderId, OrderSide.Buy);
 
         // For Market orders, wait for them to fill before returning
         // IMPORTANT: Do NOT remove from pending here - let the next order check see it first
@@ -1356,7 +1197,7 @@ async function processWebhookRequest(
       // Track order IMMEDIATELY after placement (before checking if filled)
       // This ensures the next order in queue will see it as pending
       if (result.success && result.orderId) {
-        trackPendingOrder(symbol, result.orderId, OrderSide.Sell);
+        queueManager.trackOrder(symbol, action, result.orderId, OrderSide.Sell);
 
         // For Market orders, wait for them to fill before returning
         // IMPORTANT: Do NOT remove from pending here - let the next order check see it first
@@ -1418,7 +1259,7 @@ async function processWebhookRequest(
       // Track close order IMMEDIATELY after placement (before checking if filled)
       // This ensures the next order in queue will see it as pending
       if (result.success && result.orderId) {
-        trackPendingOrder(symbol, result.orderId, OrderSide.Sell); // Close uses opposite side
+        queueManager.trackOrder(symbol, action, result.orderId, OrderSide.Sell); // Close uses opposite side
 
         // Close orders are always Market orders (closePosition() always uses Market order type)
         // Structure matches Buy/Sell Market order handling for consistency

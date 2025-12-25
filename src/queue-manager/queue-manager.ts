@@ -8,17 +8,29 @@ import {
   REQUEST_TIMEOUT_MS,
   QUEUE_CLEANUP_INTERVAL_MS,
   QUEUE_MAX_AGE_MS,
+  ORDER_COMPLETION_CHECK_INTERVAL_MS,
+  ORDER_COMPLETION_MAX_WAIT_MS,
 } from "../constants";
 import type { QueuedRequest } from "./types";
-import { QueueStatus } from "../types";
+import { QueueStatus, OrderSide } from "../types";
 import { LogLevel } from "../logger/types";
+import type { OrderStatusResponse } from "../bybit-client/types";
 
 /**
  * Queue Manager class for managing symbol-specific request queues
+ * Also tracks pending orders (orders that are placed but not yet filled)
  */
 export class QueueManager {
   private symbolQueues: Map<string, QueuedRequest[]> = new Map();
   private symbolLocks: Map<string, boolean> = new Map();
+  private checkOrderStatusFn?: (
+    orderId: string,
+    symbol: string
+  ) => Promise<OrderStatusResponse>;
+  private checkOpenOrdersFn?: (symbol: string) => Promise<{
+    retCode: number;
+    result?: { list?: unknown[] };
+  }>;
 
   constructor() {
     // Cleanup old queues periodically to prevent memory leaks
@@ -28,17 +40,50 @@ export class QueueManager {
   }
 
   /**
+   * Set the order status check function (dependency injection)
+   * @param fn - Function to check order status
+   */
+  setOrderStatusChecker(
+    checkOrderStatusFn: (
+      orderId: string,
+      symbol: string
+    ) => Promise<OrderStatusResponse>,
+    checkOpenOrdersFn: (symbol: string) => Promise<{
+      retCode: number;
+      result?: { list?: unknown[] };
+    }>
+  ): void {
+    this.checkOrderStatusFn = checkOrderStatusFn;
+    this.checkOpenOrdersFn = checkOpenOrdersFn;
+  }
+
+  /**
    * Cleanup old completed/failed requests from queues
+   * Keep completed requests if they have unfilled orders
    */
   private cleanupOldQueues(): void {
     const now = Date.now();
     for (const [symbol, queue] of this.symbolQueues.entries()) {
-      const filtered = queue.filter(
-        (req) =>
-          req.status === "pending" ||
-          req.status === "processing" ||
-          now - req.timestamp < QUEUE_MAX_AGE_MS
-      );
+      const filtered = queue.filter((req) => {
+        // Keep pending/processing requests
+        if (
+          req.status === QueueStatus.Pending ||
+          req.status === QueueStatus.Processing
+        ) {
+          return true;
+        }
+        // Keep completed requests with unfilled orders
+        if (
+          req.status === QueueStatus.Completed &&
+          req.orderId &&
+          req.orderFilled === false
+        ) {
+          // Only remove if too old
+          return now - req.timestamp < ORDER_COMPLETION_MAX_WAIT_MS;
+        }
+        // Keep recent completed/failed requests
+        return now - req.timestamp < QUEUE_MAX_AGE_MS;
+      });
       if (filtered.length === 0) {
         this.symbolQueues.delete(symbol);
       } else {
@@ -170,24 +215,182 @@ export class QueueManager {
   }
 
   /**
-   * Update queue with order ID after order placement
+   * Update queue with order ID and side after order placement
    * @param symbol - Trading symbol
    * @param action - Order action
    * @param orderId - Order ID to record
+   * @param orderSide - Order side (Buy/Sell)
    */
-  updateOrderId(symbol: string, action: string, orderId: string): void {
+  trackOrder(
+    symbol: string,
+    action: string,
+    orderId: string,
+    orderSide: OrderSide
+  ): void {
     const queue = this.symbolQueues.get(symbol) || [];
     const currentRequest = queue.find(
       (req) => req.status === QueueStatus.Processing && req.action === action
     );
     if (currentRequest) {
       currentRequest.orderId = orderId;
-      logWithContext(LogLevel.Info, "Order ID recorded in queue", {
+      currentRequest.orderSide = orderSide;
+      currentRequest.orderFilled = false; // Initially not filled
+      logWithContext(LogLevel.Info, "Order tracked in queue", {
         symbol,
         action,
         orderId,
+        orderSide,
       });
     }
+  }
+
+  /**
+   * Mark an order as filled
+   * @param symbol - Trading symbol
+   * @param orderId - Order ID
+   */
+  markOrderFilled(symbol: string, orderId: string): void {
+    const queue = this.symbolQueues.get(symbol) || [];
+    const request = queue.find((req) => req.orderId === orderId);
+    if (request) {
+      request.orderFilled = true;
+      logWithContext(LogLevel.Info, "Order marked as filled in queue", {
+        symbol,
+        orderId,
+      });
+    }
+  }
+
+  /**
+   * Check if there are pending (unfilled) orders for a symbol
+   * @param symbol - Trading symbol
+   * @returns true if there are pending orders, false otherwise
+   */
+  async hasPendingOrders(symbol: string): Promise<boolean> {
+    const queue = this.symbolQueues.get(symbol) || [];
+    const unfilledOrders = queue.filter(
+      (req) =>
+        req.orderId &&
+        req.orderFilled === false &&
+        req.status === QueueStatus.Completed
+    );
+
+    if (unfilledOrders.length > 0) {
+      return true;
+    }
+
+    // Also check for open orders via Bybit API (in case we missed tracking some)
+    if (this.checkOpenOrdersFn) {
+      try {
+        const openOrdersResult = await this.checkOpenOrdersFn(symbol);
+        if (openOrdersResult && openOrdersResult.retCode === 0) {
+          const orderList = openOrdersResult.result?.list || [];
+          return orderList.length > 0;
+        }
+      } catch (error) {
+        logWithContext(LogLevel.Warn, "Failed to check open orders", {
+          symbol,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * Wait for pending orders to be cleared (filled or cancelled)
+   * @param symbol - Trading symbol
+   * @param timeoutMs - Maximum time to wait
+   * @returns true if pending orders cleared, false if timeout
+   */
+  async waitForPendingOrdersCleared(
+    symbol: string,
+    timeoutMs: number
+  ): Promise<boolean> {
+    if (!this.checkOrderStatusFn) {
+      logWithContext(
+        LogLevel.Warn,
+        "Order status checker not set, cannot wait for pending orders",
+        { symbol }
+      );
+      return false;
+    }
+
+    const startTime = Date.now();
+
+    while (Date.now() - startTime < timeoutMs) {
+      const hasPending = await this.hasPendingOrders(symbol);
+      if (!hasPending) {
+        logWithContext(LogLevel.Info, "All pending orders cleared", {
+          symbol,
+          waitTime: Date.now() - startTime,
+        });
+        return true;
+      }
+
+      // Check individual pending orders and mark filled ones
+      const queue = this.symbolQueues.get(symbol) || [];
+      const unfilledOrders = queue.filter(
+        (req) =>
+          req.orderId &&
+          req.orderFilled === false &&
+          req.status === QueueStatus.Completed
+      );
+
+      for (const request of unfilledOrders) {
+        if (!request.orderId) continue;
+        try {
+          const orderStatus = await this.checkOrderStatusFn(
+            request.orderId,
+            symbol
+          );
+          if (orderStatus.filled) {
+            this.markOrderFilled(symbol, request.orderId);
+            logWithContext(LogLevel.Info, "Pending order filled and marked", {
+              symbol,
+              orderId: request.orderId,
+              side: request.orderSide,
+            });
+          }
+        } catch (error) {
+          // If we can't check, continue
+          logWithContext(
+            LogLevel.Debug,
+            "Could not check pending order status",
+            {
+              symbol,
+              orderId: request.orderId,
+              error: error instanceof Error ? error.message : String(error),
+            }
+          );
+        }
+      }
+
+      // Wait before checking again
+      await new Promise((resolve) =>
+        setTimeout(resolve, ORDER_COMPLETION_CHECK_INTERVAL_MS)
+      );
+    }
+
+    const queue = this.symbolQueues.get(symbol) || [];
+    const remainingUnfilled = queue.filter(
+      (req) =>
+        req.orderId &&
+        req.orderFilled === false &&
+        req.status === QueueStatus.Completed
+    ).length;
+
+    logWithContext(
+      LogLevel.Warn,
+      "Timeout waiting for pending orders to clear",
+      {
+        symbol,
+        timeout: timeoutMs,
+        remainingPending: remainingUnfilled,
+      }
+    );
+    return false;
   }
 
   /**
