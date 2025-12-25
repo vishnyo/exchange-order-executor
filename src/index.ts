@@ -170,6 +170,12 @@ queueManager.setOrderStatusChecker(
   }
 );
 
+// Configure bybit client to check queue manager for order fill status
+// This prevents unnecessary REST API calls when WebSocket has already confirmed the order is filled
+bybitClient.setOrderFilledChecker((symbol: string, orderId: string) => {
+  return queueManager.isOrderFilled(symbol, orderId);
+});
+
 // Initialize WebSocket service for real-time order updates
 const wsService = new WebSocketService({
   apiKey,
@@ -391,56 +397,48 @@ app.post(
         });
       }
 
-      // Process webhook requests for the same symbol sequentially to prevent race conditions
-      // This ensures that if two sell events arrive together, they are processed one at a time
-      // The queue system updates status before and after execution
-      const result = await queueManager.processSymbolRequest(
+      // Queue the order request and return immediately
+      // Orders will be placed sequentially in the background, waiting for previous orders to fill
+      queueManager.queueOrderRequest(
         symbol,
         async () => {
-          // Check for pending orders BEFORE processing this order
-          // This ensures the second order only executes if the first one was filled
+          // Wait for pending orders to be filled before placing the next order
+          // This ensures orders are placed sequentially: only place next order after previous one is filled
           const hasPendingOrders = await queueManager.hasPendingOrders(symbol);
           if (hasPendingOrders) {
             logWithContext(
               LogLevel.Info,
-              "Pending orders found, waiting for them to be filled before processing new order",
+              "Pending orders found, waiting for them to be filled before placing new order",
               {
                 symbol,
                 action,
-                note: "Second order will only execute if first order is filled",
+                note: "Next order will be placed only after previous order is filled",
               }
             );
 
             // Wait for pending orders to be filled (with timeout)
-            const pendingCleared =
-              await queueManager.waitForPendingOrdersCleared(
-                symbol,
-                PENDING_ORDER_CHECK_TIMEOUT_MS
-              );
+            // This will block until previous orders are filled, then proceed to place this order
+            const pendingCleared = await queueManager.waitForPendingOrdersCleared(
+              symbol,
+              PENDING_ORDER_CHECK_TIMEOUT_MS
+            );
 
             if (!pendingCleared) {
               logWithContext(
                 LogLevel.Warn,
-                "Timeout waiting for pending orders to be filled, rejecting new order",
+                "Timeout waiting for pending orders to be filled",
                 {
                   symbol,
                   action,
                   timeout: PENDING_ORDER_CHECK_TIMEOUT_MS,
-                  note: "Previous order not filled within timeout, rejecting new order to prevent duplicate positions",
+                  note: "Previous order not filled within timeout, but proceeding to place order anyway",
                 }
               );
-              return {
-                status: 409,
-                body: {
-                  status: "rejected",
-                  message: "Previous order not filled",
-                  reason: `Previous order for ${symbol} has not been filled within ${PENDING_ORDER_CHECK_TIMEOUT_MS}ms. New order rejected to prevent duplicate positions.`,
-                },
-              };
+              // Continue anyway - don't reject, just log warning
             } else {
               logWithContext(
                 LogLevel.Info,
-                "Pending orders filled, proceeding with new order",
+                "Pending orders filled, proceeding to place new order",
                 {
                   symbol,
                   action,
@@ -449,7 +447,7 @@ app.post(
             }
           }
 
-          // Process the webhook request
+          // Process the webhook request (place the order)
           const webhookResult = await processWebhookRequest(
             data,
             action,
@@ -464,15 +462,12 @@ app.post(
         action
       );
 
-      // Send response
-      if (result && typeof result === "object" && "status" in result) {
-        const response = result as { status: number; body: unknown };
-        return res.status(response.status).json(response.body);
-      }
-
-      return res.status(500).json({
-        status: "error",
-        message: "Unexpected response format",
+      // Return immediately - order is queued and will be processed in background
+      return res.status(202).json({
+        status: "queued",
+        message: "Order request queued and will be placed sequentially after previous orders are filled",
+        symbol,
+        action,
       });
     } catch (error) {
       const err = error as SimpleError;

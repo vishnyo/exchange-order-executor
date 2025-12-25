@@ -32,6 +32,7 @@ export class ByBitClient {
   private client: RestClientV5;
   private demoTrading: boolean;
   private instrumentCache: Map<string, InstrumentInfo> = new Map();
+  private checkOrderFilledFn?: (symbol: string, orderId: string) => boolean;
 
   constructor(config: BybitConfig) {
     this.demoTrading = config.demoTrading || false;
@@ -62,6 +63,17 @@ export class ByBitClient {
 
   isDemoTrading(): boolean {
     return this.demoTrading;
+  }
+
+  /**
+   * Set a function to check if an order is already marked as filled (e.g., from queue manager)
+   * This allows getOrderStatus to check WebSocket-confirmed fills before making REST API calls
+   * @param fn - Function that returns true if order is already marked as filled
+   */
+  setOrderFilledChecker(
+    fn: (symbol: string, orderId: string) => boolean
+  ): void {
+    this.checkOrderFilledFn = fn;
   }
 
   async getAccountBalance(): Promise<BybitApiResponse> {
@@ -403,6 +415,23 @@ export class ByBitClient {
     symbol: string
   ): Promise<OrderStatusResponse> {
     try {
+      // First check if order is already marked as filled (e.g., via WebSocket in queue manager)
+      if (this.checkOrderFilledFn && this.checkOrderFilledFn(symbol, orderId)) {
+        logWithContext(
+          LogLevel.Debug,
+          "Order already marked as filled (likely via WebSocket), skipping REST API check",
+          {
+            orderId,
+            symbol,
+          }
+        );
+        return {
+          success: true,
+          filled: true,
+          orderStatus: OrderStatus.Filled,
+        };
+      }
+
       // Query open orders for the symbol using the proper SDK method
       const openOrdersResult = await this.client.getActiveOrders({
         category: BYBIT_CATEGORY_LINEAR,

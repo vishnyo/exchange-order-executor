@@ -153,6 +153,48 @@ export class QueueManager {
   }
 
   /**
+   * Queue an order request and process it in the background (non-blocking)
+   * Returns immediately - order will be placed sequentially after previous orders are filled
+   * @param symbol - Trading symbol
+   * @param handler - Async function to execute (places the order)
+   * @param action - Order action (buy/sell/close) for tracking
+   */
+  queueOrderRequest(
+    symbol: string,
+    handler: () => Promise<unknown>,
+    action?: string
+  ): void {
+    const queue = this.symbolQueues.get(symbol) || [];
+    this.symbolQueues.set(symbol, queue);
+
+    const queuedRequest: QueuedRequest = {
+      resolve: () => {}, // No-op - we don't need to resolve anything
+      reject: (error) => {
+        // Log error but don't throw
+        logWithContext(LogLevel.Error, "Error processing queued order request", {
+          symbol,
+          action,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      },
+      handler,
+      timestamp: Date.now(),
+      status: QueueStatus.Pending,
+      action,
+    };
+
+    queue.push(queuedRequest);
+    logWithContext(LogLevel.Info, "Order request queued (non-blocking)", {
+      symbol,
+      action,
+      queuePosition: queue.length,
+      status: QueueStatus.Pending,
+      note: "Order will be placed sequentially after previous orders are filled",
+    });
+    this.processNextInQueue(symbol);
+  }
+
+  /**
    * Process the next request in the queue for a symbol
    * @param symbol - Trading symbol
    */
@@ -270,7 +312,6 @@ export class QueueManager {
       if (this.useWebSocket && this.wsService) {
         this.wsService.subscribeToOrder(orderId, (event: OrderUpdateEvent) => {
           if (event.filled) {
-            this.markOrderFilled(symbol, orderId);
             logWithContext(LogLevel.Info, "Order filled via WebSocket", {
               symbol,
               orderId,
@@ -278,6 +319,7 @@ export class QueueManager {
               filledQty: event.filledQty,
               avgPrice: event.avgPrice,
             });
+            this.markOrderFilled(symbol, orderId);
           } else if (
             event.status === "Cancelled" ||
             event.status === "Rejected" ||
@@ -339,6 +381,18 @@ export class QueueManager {
         }
       );
     }
+  }
+
+  /**
+   * Check if an order is marked as filled in the queue
+   * @param symbol - Trading symbol
+   * @param orderId - Order ID
+   * @returns true if order is marked as filled, false otherwise
+   */
+  isOrderFilled(symbol: string, orderId: string): boolean {
+    const queue = this.symbolQueues.get(symbol) || [];
+    const request = queue.find((req) => req.orderId === orderId);
+    return request?.orderFilled === true;
   }
 
   /**
