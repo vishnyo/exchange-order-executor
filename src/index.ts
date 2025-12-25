@@ -4,6 +4,12 @@ import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 // Using official bybit-api SDK (handles authentication automatically)
 import { ByBitClient as ByBitClient } from "./bybit-client";
+import { OrderService } from "./order-service";
+import {
+  placeOrderRequest,
+  closePositionRequest,
+  checkOrderStatusRequest,
+} from "./request-service";
 import { validateWebhook } from "./webhook-validator";
 import type {
   WebhookPayload,
@@ -28,9 +34,7 @@ import {
 import {
   RATE_LIMIT_WINDOW_MS,
   RATE_LIMIT_MAX_REQUESTS,
-  REQUEST_TIMEOUT_MS,
   QUEUE_CLEANUP_INTERVAL_MS,
-  QUEUE_MAX_AGE_MS,
   DEFAULT_RETRY_DELAY_MS,
   DEFAULT_PRICE_OFFSET,
   PENDING_ORDER_CHECK_TIMEOUT_MS,
@@ -128,9 +132,17 @@ const bybitClient = new ByBitClient({
   demoTrading: isDemoTrading,
 });
 
+// Initialize order service
+const orderService = new OrderService(bybitClient);
+
+// Create request service config
+const requestServiceConfig = {
+  bybitClient,
+  orderService,
+};
+
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
 const PORT = parseInt(process.env.PORT || "5000", 10);
-const DEBUG = process.env.DEBUG === "true";
 
 // Security warning: Check if webhook secret is set in production
 const isProduction = process.env.NODE_ENV === "production";
@@ -174,7 +186,7 @@ setInterval(() => {
  */
 async function checkPendingOrders(
   symbol: string,
-  action: string
+  _action: string
 ): Promise<boolean> {
   const pending = pendingOrders.get(symbol) || [];
   if (pending.length === 0) {
@@ -232,7 +244,8 @@ async function waitForPendingOrdersCleared(
     const pending = pendingOrders.get(symbol) || [];
     for (const pendingOrder of pending) {
       try {
-        const orderStatus = await bybitClient.getOrderStatus(
+        const orderStatus = await checkOrderStatusRequest(
+          requestServiceConfig,
           pendingOrder.orderId,
           symbol
         );
@@ -541,7 +554,7 @@ async function executeTradeOrder(
       price: numPrice,
     });
 
-    const result = await bybitClient.placeOrder({
+    const result = await placeOrderRequest(requestServiceConfig, {
       symbol: normalizedSymbol,
       side,
       orderType,
@@ -745,7 +758,10 @@ app.post(
 
       logWithContext("info", "Closing position", { symbol: normalizedSymbol });
 
-      const result = await bybitClient.closePosition(normalizedSymbol);
+      const result = await closePositionRequest(
+        requestServiceConfig,
+        normalizedSymbol
+      );
 
       if (result.success) {
         logWithContext("info", "Position closed successfully", {
@@ -1198,7 +1214,7 @@ async function processWebhookRequest(
           }
         : undefined;
 
-      result = await bybitClient.placeOrder({
+      result = await placeOrderRequest(requestServiceConfig, {
         symbol,
         side: OrderSide.Buy,
         orderType,
@@ -1223,7 +1239,8 @@ async function processWebhookRequest(
           const maxAttempts = 10; // Check up to 10 times (10 seconds max)
           while (attempts < maxAttempts) {
             await new Promise((resolve) => setTimeout(resolve, 1000));
-            const orderStatus = await bybitClient.getOrderStatus(
+            const orderStatus = await checkOrderStatusRequest(
+              requestServiceConfig,
               result.orderId,
               symbol
             );
@@ -1303,7 +1320,7 @@ async function processWebhookRequest(
           }
         : undefined;
 
-      result = await bybitClient.placeOrder({
+      result = await placeOrderRequest(requestServiceConfig, {
         symbol,
         side: OrderSide.Sell,
         orderType,
@@ -1328,7 +1345,8 @@ async function processWebhookRequest(
           const maxAttempts = 10; // Check up to 10 times (10 seconds max)
           while (attempts < maxAttempts) {
             await new Promise((resolve) => setTimeout(resolve, 1000));
-            const orderStatus = await bybitClient.getOrderStatus(
+            const orderStatus = await checkOrderStatusRequest(
+              requestServiceConfig,
               result.orderId,
               symbol
             );
@@ -1373,7 +1391,7 @@ async function processWebhookRequest(
         }
       }
     } else if (action === "close") {
-      result = await bybitClient.closePosition(symbol);
+      result = await closePositionRequest(requestServiceConfig, symbol);
 
       // Track close order IMMEDIATELY after placement (before checking if filled)
       // This ensures the next order in queue will see it as pending
@@ -1390,7 +1408,8 @@ async function processWebhookRequest(
           const maxAttempts = 10; // Check up to 10 times (10 seconds max)
           while (attempts < maxAttempts) {
             await new Promise((resolve) => setTimeout(resolve, 1000));
-            const orderStatus = await bybitClient.getOrderStatus(
+            const orderStatus = await checkOrderStatusRequest(
+              requestServiceConfig,
               result.orderId,
               symbol
             );

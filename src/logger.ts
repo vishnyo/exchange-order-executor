@@ -29,7 +29,9 @@ function sanitizeData(obj: unknown): unknown {
   for (const [key, value] of Object.entries(obj)) {
     const lowerKey = key.toLowerCase();
     if (
-      sensitiveKeys.some((sensitive) => lowerKey.includes(sensitive.toLowerCase()))
+      sensitiveKeys.some((sensitive) =>
+        lowerKey.includes(sensitive.toLowerCase())
+      )
     ) {
       sanitized[key] = "***REDACTED***";
     } else if (typeof value === "object" && value !== null) {
@@ -46,7 +48,9 @@ function sanitizeData(obj: unknown): unknown {
  * Create logger instance with structured logging
  */
 export const logger = winston.createLogger({
-  level: process.env.LOG_LEVEL || (process.env.NODE_ENV === "production" ? "info" : "debug"),
+  level:
+    process.env.LOG_LEVEL ||
+    (process.env.NODE_ENV === "production" ? "info" : "debug"),
   format: winston.format.combine(
     winston.format.timestamp(),
     winston.format.errors({ stack: true }),
@@ -84,4 +88,3 @@ export function logWithContext(
   const sanitizedMeta = meta ? sanitizeData(meta) : undefined;
   logger[level](message, sanitizedMeta);
 }
-

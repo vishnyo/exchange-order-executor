@@ -1,8 +1,12 @@
 import { Request } from "express";
+import * as crypto from "crypto";
 import { validateWebhook } from "../webhook-validator";
 
 // Mock Express Request
-const createMockRequest = (body: unknown, headers: Record<string, string> = {}): Request => {
+const createMockRequest = (
+  body: unknown,
+  headers: Record<string, string> = {}
+): Request => {
   return {
     body,
     headers,
@@ -34,7 +38,6 @@ describe("validateWebhook", () => {
     it("should validate HMAC signature in headers", () => {
       const body = { action: "buy", symbol: "BTCUSDT" };
       const bodyString = JSON.stringify(body);
-      const crypto = require("crypto");
       const signature = crypto
         .createHmac("sha256", secret)
         .update(bodyString)
@@ -73,4 +76,3 @@ describe("validateWebhook", () => {
     });
   });
 });
-

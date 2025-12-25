@@ -45,4 +45,3 @@ export const DUPLICATE_WEBHOOK_WINDOW_MS = 5000; // 5 seconds - ignore identical
 export const WAIT_FOR_ORDER_COMPLETION = true; // Wait for order to be filled before processing next
 export const ORDER_COMPLETION_CHECK_INTERVAL_MS = 1000; // Check every 1 second
 export const ORDER_COMPLETION_MAX_WAIT_MS = 60000; // Max 60 seconds to wait for order completion
-

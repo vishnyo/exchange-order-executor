@@ -5,7 +5,7 @@ import crypto from "crypto";
  * Validates webhook requests using multiple methods:
  * 1. Token in request body (works with TradingView) - checks `webhook_token` field
  * 2. HMAC signature in headers (for other webhook sources)
- * 
+ *
  * @param req - Express request object
  * @param secret - Webhook secret/token. Required in production!
  * @param allowMissingSecret - If true, allows requests when secret is not configured (INSECURE - only for development)
@@ -18,7 +18,6 @@ export function validateWebhook(
 ): boolean {
   // In production, require secret. In development/demo, allow missing secret if explicitly allowed
   const isProduction = process.env.NODE_ENV === "production";
-  const isDemo = process.env.NODE_ENV === "demo";
 
   if (!secret) {
     // In production, always require secret
