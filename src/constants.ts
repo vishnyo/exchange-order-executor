@@ -46,9 +46,29 @@ export const WAIT_FOR_ORDER_COMPLETION = true; // Wait for order to be filled be
 export const ORDER_COMPLETION_CHECK_INTERVAL_MS = 1000; // Check every 1 second
 export const ORDER_COMPLETION_MAX_WAIT_MS = 60000; // Max 60 seconds to wait for order completion
 
+// Import Bybit API types and constants from SDK
+import { API_ERROR_CODE } from "bybit-api";
+import type { CategoryV5 } from "bybit-api";
+
 // Bybit API constants
-export const BYBIT_CATEGORY_LINEAR = "linear";
+// Using "linear" as const to ensure type safety while maintaining compatibility with SDK
+export const BYBIT_CATEGORY_LINEAR = "linear" as const satisfies CategoryV5;
 export const BYBIT_ACCOUNT_TYPE_UNIFIED = "UNIFIED";
+
+// Re-export commonly used error codes for convenience
+export const BYBIT_SUCCESS_CODE = API_ERROR_CODE.SUCCESS; // 0
+export const BYBIT_ERROR_CODES = {
+  SUCCESS: API_ERROR_CODE.SUCCESS,
+  PARAMS_MISSING_OR_WRONG: API_ERROR_CODE.PARAMS_MISSING_OR_WRONG,
+  INVALID_API_KEY_OR_PERMISSIONS: API_ERROR_CODE.INVALID_API_KEY_OR_PERMISSIONS,
+  SIGNATURE_NOT_VALID: API_ERROR_CODE.SIGNATURE_NOT_VALID,
+  INCORRECT_API_KEY_PERMISSIONS: API_ERROR_CODE.INCORRECT_API_KEY_PERMISSIONS,
+  V5_ORDER_NOT_FOUND: API_ERROR_CODE.V5_ORDER_NOT_FOUND,
+  V5_INSUFFICIENT_BALANCE: API_ERROR_CODE.V5_INSUFFICIENT_BALANCE,
+  ORDER_NOT_FOUND_OR_TOO_LATE_LINEAR: API_ERROR_CODE.ORDER_NOT_FOUND_OR_TOO_LATE_LINEAR,
+  INSUFFICIENT_BALANCE_FOR_ORDER_COST_LINEAR:
+    API_ERROR_CODE.INSUFFICIENT_BALANCE_FOR_ORDER_COST_LINEAR,
+} as const;
 
 // Express configuration
 export const EXPRESS_BODY_PARSER_LIMIT = "10mb";

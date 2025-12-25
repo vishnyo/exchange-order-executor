@@ -24,6 +24,7 @@ import {
   BYBIT_ACCOUNT_TYPE_UNIFIED,
   DEFAULT_ERROR_MESSAGE,
   POSITION_CLOSE_ERROR,
+  BYBIT_SUCCESS_CODE,
 } from "../constants";
 import { logger, logWithContext } from "../logger/logger";
 
@@ -165,7 +166,7 @@ export class ByBitClient {
       });
 
       // Convert SDK response format to our expected format
-      if (result && result.retCode === 0 && result.result) {
+      if (result && result.retCode === BYBIT_SUCCESS_CODE && result.result) {
         return {
           retCode: result.retCode,
           retMsg: result.retMsg,
@@ -207,7 +208,7 @@ export class ByBitClient {
         takeProfit: params.takeProfit ? String(params.takeProfit) : undefined,
       });
 
-      if (result.retCode === 0) {
+      if (result.retCode === BYBIT_SUCCESS_CODE) {
         const orderData = result.result as SubmitOrderData;
         return {
           success: true,
@@ -238,7 +239,7 @@ export class ByBitClient {
       const positions = await this.getPositions(symbol);
       const positionsResult = positions as PositionsResponse;
 
-      if (positionsResult.retCode !== 0) {
+      if (positionsResult.retCode !== BYBIT_SUCCESS_CODE) {
         return {
           success: false,
           error: `Failed to get positions: ${
@@ -331,7 +332,7 @@ export class ByBitClient {
         symbol: symbol,
       });
 
-      if (result.retCode === 0 && result.result?.list?.[0]) {
+      if (result.retCode === BYBIT_SUCCESS_CODE && result.result?.list?.[0]) {
         const instrument = result.result.list[0] as InstrumentData;
 
         const info: InstrumentInfo = {
@@ -375,7 +376,7 @@ export class ByBitClient {
         symbol: symbol,
       });
 
-      if (result.retCode === 0 && result.result?.list?.[0]) {
+      if (result.retCode === BYBIT_SUCCESS_CODE && result.result?.list?.[0]) {
         const ticker = result.result.list[0] as TickerData;
         const price = parseFloat(ticker.lastPrice || ticker.markPrice || "0");
         return price > 0 ? price : null;
@@ -410,7 +411,7 @@ export class ByBitClient {
 
       if (
         openOrdersResult &&
-        openOrdersResult.retCode === 0 &&
+        openOrdersResult.retCode === BYBIT_SUCCESS_CODE &&
         openOrdersResult.result
       ) {
         const orderList = Array.isArray(openOrdersResult.result.list)
@@ -460,7 +461,7 @@ export class ByBitClient {
 
         if (
           historyResult &&
-          historyResult.retCode === 0 &&
+          historyResult.retCode === BYBIT_SUCCESS_CODE &&
           historyResult.result
         ) {
           const historyList = Array.isArray(historyResult.result.list)
@@ -566,7 +567,7 @@ export class ByBitClient {
         orderId: orderId,
       });
 
-      if (result.retCode === 0) {
+      if (result.retCode === BYBIT_SUCCESS_CODE) {
         return { success: true };
       } else {
         return {

@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Limit Order Test</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+            padding: 30px;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            text-align: center;
+        }
+
+        .subtitle {
+            color: #666;
+            text-align: center;
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #333;
+            font-weight: 500;
+            font-size: 14px;
+        }
+
+        input, select {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #e0e0e0;
+            border-radius: 6px;
+            font-size: 14px;
+            transition: border-color 0.3s;
+        }
+
+        input:focus, select:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .form-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+        }
+
+        .button-group {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 15px;
+            margin-top: 30px;
+        }
+
+        button {
+            padding: 14px 20px;
+            border: none;
+            border-radius: 6px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .btn-http {
+            background: #667eea;
+            color: white;
+        }
+
+        .btn-http:hover {
+            background: #5568d3;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+
+        .btn-tradingview {
+            background: #48bb78;
+            color: white;
+        }
+
+        .btn-tradingview:hover {
+            background: #38a169;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(72, 187, 120, 0.4);
+        }
+
+        .btn-fetch {
+            background: #ed8936;
+            color: white;
+        }
+
+        .btn-fetch:hover {
+            background: #dd6b20;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(237, 137, 54, 0.4);
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none !important;
+        }
+
+        .result {
+            margin-top: 30px;
+            padding: 20px;
+            border-radius: 6px;
+            display: none;
+        }
+
+        .result.success {
+            background: #d4edda;
+            border: 2px solid #28a745;
+            color: #155724;
+        }
+
+        .result.error {
+            background: #f8d7da;
+            border: 2px solid #dc3545;
+            color: #721c24;
+        }
+
+        .result h3 {
+            margin-bottom: 10px;
+        }
+
+        .result pre {
+            background: rgba(0, 0, 0, 0.05);
+            padding: 15px;
+            border-radius: 4px;
+            overflow-x: auto;
+            font-size: 12px;
+            line-height: 1.5;
+        }
+
+        .loading {
+            display: inline-block;
+            width: 16px;
+            height: 16px;
+            border: 3px solid rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            border-top-color: white;
+            animation: spin 0.8s linear infinite;
+            margin-right: 8px;
+            vertical-align: middle;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .optional {
+            color: #999;
+            font-size: 12px;
+            font-weight: normal;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🚀 Limit Order Test</h1>
+        <p class="subtitle">Test limit order placement using different methods</p>
+
+        <form id="orderForm">
+            <div class="form-group">
+                <label for="url">Server URL</label>
+                <input type="text" id="url" value="http://localhost:5000/webhook" placeholder="http://localhost:5000/webhook">
+            </div>
+
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="action">Action <span class="optional">(for HTTP/Fetch)</span></label>
+                    <select id="action">
+                        <option value="buy">Buy</option>
+                        <option value="sell">Sell</option>
+                        <option value="close">Close</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="side">Side <span class="optional">(for TradingView)</span></label>
+                    <select id="side">
+                        <option value="buy">Buy</option>
+                        <option value="sell">Sell</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="symbol">Symbol</label>
+                <input type="text" id="symbol" value="BTCUSDT" placeholder="BTCUSDT">
+            </div>
+
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="quantity">Quantity <span class="optional">(for HTTP/Fetch)</span></label>
+                    <input type="number" id="quantity" value="0.001" step="0.001" placeholder="0.001">
+                </div>
+
+                <div class="form-group">
+                    <label for="qty">Qty <span class="optional">(for TradingView, as string)</span></label>
+                    <input type="text" id="qty" value="0.001" placeholder="0.001">
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="price">Price *</label>
+                <input type="number" id="price" value="50000" step="0.01" placeholder="50000" required>
+            </div>
+
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="stop_loss">Stop Loss <span class="optional">(optional)</span></label>
+                    <input type="number" id="stop_loss" step="0.01" placeholder="49000">
+                </div>
+
+                <div class="form-group">
+                    <label for="take_profit">Take Profit <span class="optional">(optional)</span></label>
+                    <input type="number" id="take_profit" step="0.01" placeholder="51000">
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="webhook_token">Webhook Token</label>
+                <input type="text" id="webhook_token" placeholder="your_webhook_secret_here">
+            </div>
+
+            <div class="button-group">
+                <button type="button" class="btn-http" id="btnHttp" onclick="placeOrderHTTP()">
+                    HTTP Method
+                </button>
+                <button type="button" class="btn-tradingview" id="btnTradingView" onclick="placeOrderTradingView()">
+                    TradingView Format
+                </button>
+                <button type="button" class="btn-fetch" id="btnFetch" onclick="placeOrderFetch()">
+                    Fetch API
+                </button>
+            </div>
+        </form>
+
+        <div id="result" class="result"></div>
+    </div>
+
+    <script src="limit-order-browser.js"></script>
+    <script>
+        function showResult(success, message, data) {
+            const resultDiv = document.getElementById('result');
+            resultDiv.className = `result ${success ? 'success' : 'error'}`;
+            resultDiv.style.display = 'block';
+            resultDiv.innerHTML = `
+                <h3>${success ? '✅ Success' : '❌ Error'}</h3>
+                <p>${message}</p>
+                <pre>${JSON.stringify(data, null, 2)}</pre>
+            `;
+            resultDiv.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        function setLoading(buttonId, loading) {
+            const btn = document.getElementById(buttonId);
+            if (loading) {
+                btn.disabled = true;
+                btn.innerHTML = '<span class="loading"></span> Processing...';
+            } else {
+                btn.disabled = false;
+                if (buttonId === 'btnHttp') {
+                    btn.innerHTML = 'HTTP Method';
+                } else if (buttonId === 'btnTradingView') {
+                    btn.innerHTML = 'TradingView Format';
+                } else if (buttonId === 'btnFetch') {
+                    btn.innerHTML = 'Fetch API';
+                }
+            }
+        }
+
+        function getFormData() {
+            return {
+                url: document.getElementById('url').value || 'http://localhost:5000/webhook',
+                action: document.getElementById('action').value,
+                side: document.getElementById('side').value,
+                symbol: document.getElementById('symbol').value,
+                quantity: parseFloat(document.getElementById('quantity').value),
+                qty: document.getElementById('qty').value,
+                price: parseFloat(document.getElementById('price').value),
+                stop_loss: document.getElementById('stop_loss').value ? parseFloat(document.getElementById('stop_loss').value) : undefined,
+                take_profit: document.getElementById('take_profit').value ? parseFloat(document.getElementById('take_profit').value) : undefined,
+                webhook_token: document.getElementById('webhook_token').value || undefined
+            };
+        }
+
+        async function placeOrderHTTP() {
+            const data = getFormData();
+            setLoading('btnHttp', true);
+            
+            try {
+                const result = await placeLimitOrderHTTP(data);
+                showResult(true, 'Order placed successfully using HTTP method!', result);
+            } catch (error) {
+                console.error('HTTP Error:', error);
+                showResult(false, 'Order failed: ' + error.message, { 
+                    error: error.message,
+                    stack: error.stack 
+                });
+            } finally {
+                setLoading('btnHttp', false);
+            }
+        }
+
+        async function placeOrderTradingView() {
+            const data = getFormData();
+            setLoading('btnTradingView', true);
+            
+            try {
+                const result = await placeLimitOrderTradingViewFormat(data);
+                showResult(true, 'Order placed successfully using TradingView format!', result);
+            } catch (error) {
+                console.error('TradingView Error:', error);
+                showResult(false, 'Order failed: ' + error.message, { 
+                    error: error.message,
+                    stack: error.stack 
+                });
+            } finally {
+                setLoading('btnTradingView', false);
+            }
+        }
+
+        async function placeOrderFetch() {
+            const data = getFormData();
+            setLoading('btnFetch', true);
+            
+            try {
+                const result = await placeLimitOrderFetch(data);
+                showResult(true, 'Order placed successfully using Fetch API!', result);
+            } catch (error) {
+                console.error('Fetch Error:', error);
+                showResult(false, 'Order failed: ' + error.message, { 
+                    error: error.message,
+                    stack: error.stack 
+                });
+            } finally {
+                setLoading('btnFetch', false);
+            }
+        }
+    </script>
+</body>
+</html>
+

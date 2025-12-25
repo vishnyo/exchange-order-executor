@@ -10,11 +10,16 @@ import {
   QUEUE_MAX_AGE_MS,
   ORDER_COMPLETION_CHECK_INTERVAL_MS,
   ORDER_COMPLETION_MAX_WAIT_MS,
+  BYBIT_SUCCESS_CODE,
 } from "../constants";
 import type { QueuedRequest } from "./types";
 import { QueueStatus, OrderSide } from "../types";
 import { LogLevel } from "../logger/types";
 import type { OrderStatusResponse } from "../bybit-client/types";
+import type {
+  WebSocketService,
+  OrderUpdateEvent,
+} from "../websocket/websocket-service";
 
 /**
  * Queue Manager class for managing symbol-specific request queues
@@ -31,6 +36,8 @@ export class QueueManager {
     retCode: number;
     result?: { list?: unknown[] };
   }>;
+  private wsService?: WebSocketService;
+  private useWebSocket: boolean = false;
 
   constructor() {
     // Cleanup old queues periodically to prevent memory leaks
@@ -55,6 +62,19 @@ export class QueueManager {
   ): void {
     this.checkOrderStatusFn = checkOrderStatusFn;
     this.checkOpenOrdersFn = checkOpenOrdersFn;
+  }
+
+  /**
+   * Set WebSocket service for real-time order updates
+   * @param wsService - WebSocket service instance
+   */
+  setWebSocketService(wsService: WebSocketService): void {
+    this.wsService = wsService;
+    this.useWebSocket = true;
+
+    logWithContext(LogLevel.Info, "WebSocket service configured for queue manager", {
+      useWebSocket: true,
+    });
   }
 
   /**
@@ -241,6 +261,35 @@ export class QueueManager {
         orderId,
         orderSide,
       });
+
+      // Subscribe to WebSocket updates for this order
+      if (this.useWebSocket && this.wsService) {
+        this.wsService.subscribeToOrder(orderId, (event: OrderUpdateEvent) => {
+          if (event.filled) {
+            this.markOrderFilled(symbol, orderId);
+            logWithContext(LogLevel.Info, "Order filled via WebSocket", {
+              symbol,
+              orderId,
+              status: event.status,
+              filledQty: event.filledQty,
+              avgPrice: event.avgPrice,
+            });
+          } else if (
+            event.status === "Cancelled" ||
+            event.status === "Rejected" ||
+            event.status === "Canceled"
+          ) {
+            // Order was canceled or rejected - mark as cleared so next order can proceed
+            this.markOrderCanceled(symbol, orderId);
+            logWithContext(LogLevel.Info, "Order canceled/rejected via WebSocket", {
+              symbol,
+              orderId,
+              status: event.status,
+              note: "Order cleared from queue, next order can proceed",
+            });
+          }
+        });
+      }
     }
   }
 
@@ -262,7 +311,26 @@ export class QueueManager {
   }
 
   /**
-   * Check if there are pending (unfilled) orders for a symbol
+   * Mark an order as canceled/cleared (so it doesn't block next orders)
+   * @param symbol - Trading symbol
+   * @param orderId - Order ID
+   */
+  markOrderCanceled(symbol: string, orderId: string): void {
+    const queue = this.symbolQueues.get(symbol) || [];
+    const request = queue.find((req) => req.orderId === orderId);
+    if (request) {
+      // Mark as "filled" from queue perspective (cleared, won't block next order)
+      request.orderFilled = true;
+      logWithContext(LogLevel.Info, "Order marked as canceled/cleared in queue", {
+        symbol,
+        orderId,
+        note: "Order was canceled externally, allowing next order to proceed",
+      });
+    }
+  }
+
+  /**
+   * Check if there are pending (unfilled and not canceled) orders for a symbol
    * @param symbol - Trading symbol
    * @returns true if there are pending orders, false otherwise
    */
@@ -276,6 +344,87 @@ export class QueueManager {
     );
 
     if (unfilledOrders.length > 0) {
+      // Double-check these orders are still actually open (not canceled externally)
+      // This handles the case where user canceled order on Bybit but we haven't detected it yet
+      if (this.checkOpenOrdersFn) {
+        try {
+          const openOrdersResult = await this.checkOpenOrdersFn(symbol);
+          if (openOrdersResult && openOrdersResult.retCode === BYBIT_SUCCESS_CODE) {
+            const orderList = (openOrdersResult.result?.list || []) as Array<{
+              orderId?: string;
+              orderStatus?: string;
+            }>;
+            const openOrderIds = new Set(
+              orderList.map((order) => order.orderId).filter(Boolean)
+            );
+
+            // Check if any of our tracked orders are no longer in open orders
+            // If they're not in open orders and not filled, they might be canceled
+            for (const request of unfilledOrders) {
+              if (request.orderId && !openOrderIds.has(request.orderId)) {
+                // Order is not in open orders - check its status
+                if (this.checkOrderStatusFn) {
+                  try {
+                    const orderStatus = await this.checkOrderStatusFn(
+                      request.orderId,
+                      symbol
+                    );
+                    if (
+                      orderStatus.orderStatus === "Cancelled" ||
+                      orderStatus.orderStatus === "Rejected" ||
+                      orderStatus.orderStatus === "Canceled"
+                    ) {
+                      // Order was canceled externally - mark as cleared
+                      this.markOrderCanceled(symbol, request.orderId);
+                      logWithContext(
+                        LogLevel.Info,
+                        "Detected externally canceled order",
+                        {
+                          symbol,
+                          orderId: request.orderId,
+                          status: orderStatus.orderStatus,
+                          note: "Order was canceled on Bybit, clearing from queue",
+                        }
+                      );
+                    }
+                  } catch (error) {
+                    // If we can't check status, assume it's still pending
+                    logWithContext(
+                      LogLevel.Debug,
+                      "Could not verify order status",
+                      {
+                        symbol,
+                        orderId: request.orderId,
+                        error:
+                          error instanceof Error
+                            ? error.message
+                            : String(error),
+                      }
+                    );
+                  }
+                }
+              }
+            }
+
+            // Re-check after potential updates
+            const stillUnfilled = queue.filter(
+              (req) =>
+                req.orderId &&
+                req.orderFilled === false &&
+                req.status === QueueStatus.Completed
+            );
+            if (stillUnfilled.length === 0) {
+              return false; // All orders cleared
+            }
+          }
+        } catch (error) {
+          logWithContext(LogLevel.Warn, "Failed to check open orders", {
+            symbol,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+
       return true;
     }
 
@@ -319,58 +468,87 @@ export class QueueManager {
 
     const startTime = Date.now();
 
+    // If using WebSocket, wait for updates with shorter polling interval
+    // WebSocket will update orderFilled status in real-time
+    const checkInterval = this.useWebSocket
+      ? ORDER_COMPLETION_CHECK_INTERVAL_MS / 2 // Check more frequently with WebSocket
+      : ORDER_COMPLETION_CHECK_INTERVAL_MS;
+
     while (Date.now() - startTime < timeoutMs) {
       const hasPending = await this.hasPendingOrders(symbol);
       if (!hasPending) {
         logWithContext(LogLevel.Info, "All pending orders cleared", {
           symbol,
           waitTime: Date.now() - startTime,
+          method: this.useWebSocket ? "WebSocket" : "REST API polling",
         });
         return true;
       }
 
-      // Check individual pending orders and mark filled ones
-      const queue = this.symbolQueues.get(symbol) || [];
-      const unfilledOrders = queue.filter(
-        (req) =>
-          req.orderId &&
-          req.orderFilled === false &&
-          req.status === QueueStatus.Completed
-      );
+      // Only poll REST API if WebSocket is not available or not connected
+      // WebSocket will automatically update orderFilled status via callbacks
+      if (!this.useWebSocket || !this.wsService?.isWebSocketConnected()) {
+        // Fallback to REST API polling
+        const queue = this.symbolQueues.get(symbol) || [];
+        const unfilledOrders = queue.filter(
+          (req) =>
+            req.orderId &&
+            req.orderFilled === false &&
+            req.status === QueueStatus.Completed
+        );
 
-      for (const request of unfilledOrders) {
-        if (!request.orderId) continue;
-        try {
-          const orderStatus = await this.checkOrderStatusFn(
-            request.orderId,
-            symbol
-          );
-          if (orderStatus.filled) {
-            this.markOrderFilled(symbol, request.orderId);
-            logWithContext(LogLevel.Info, "Pending order filled and marked", {
-              symbol,
-              orderId: request.orderId,
-              side: request.orderSide,
-            });
-          }
-        } catch (error) {
-          // If we can't check, continue
-          logWithContext(
-            LogLevel.Debug,
-            "Could not check pending order status",
-            {
-              symbol,
-              orderId: request.orderId,
-              error: error instanceof Error ? error.message : String(error),
+        for (const request of unfilledOrders) {
+          if (!request.orderId) continue;
+          try {
+            const orderStatus = await this.checkOrderStatusFn(
+              request.orderId,
+              symbol
+            );
+            if (orderStatus.filled) {
+              this.markOrderFilled(symbol, request.orderId);
+              logWithContext(LogLevel.Info, "Pending order filled and marked", {
+                symbol,
+                orderId: request.orderId,
+                side: request.orderSide,
+                method: "REST API polling",
+              });
+            } else if (
+              orderStatus.orderStatus === "Cancelled" ||
+              orderStatus.orderStatus === "Rejected" ||
+              orderStatus.orderStatus === "Canceled"
+            ) {
+              // Order was canceled or rejected externally - mark as cleared
+              this.markOrderCanceled(symbol, request.orderId);
+              logWithContext(
+                LogLevel.Info,
+                "Pending order canceled/rejected and cleared",
+                {
+                  symbol,
+                  orderId: request.orderId,
+                  side: request.orderSide,
+                  status: orderStatus.orderStatus,
+                  method: "REST API polling",
+                  note: "Order was canceled externally, allowing next order to proceed",
+                }
+              );
             }
-          );
+          } catch (error) {
+            // If we can't check, continue
+            logWithContext(
+              LogLevel.Debug,
+              "Could not check pending order status",
+              {
+                symbol,
+                orderId: request.orderId,
+                error: error instanceof Error ? error.message : String(error),
+              }
+            );
+          }
         }
       }
 
       // Wait before checking again
-      await new Promise((resolve) =>
-        setTimeout(resolve, ORDER_COMPLETION_CHECK_INTERVAL_MS)
-      );
+      await new Promise((resolve) => setTimeout(resolve, checkInterval));
     }
 
     const queue = this.symbolQueues.get(symbol) || [];

@@ -2,9 +2,11 @@ import express, { Request, Response } from "express";
 import dotenv from "dotenv";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
+import cors from "cors";
 // Using official bybit-api SDK (handles authentication automatically)
 import { ByBitClient } from "./bybit-client/bybit-client";
 import { OrderService } from "./order-service/order-service";
+import { WebSocketService } from "./websocket/websocket-service";
 import {
   placeOrderRequest,
   closePositionRequest,
@@ -52,6 +54,7 @@ import {
   RATE_LIMIT_MULTIPLIER_GENERAL,
   DEFAULT_ERROR_MESSAGE,
   POSITION_CLOSE_ERROR,
+  BYBIT_SUCCESS_CODE,
 } from "./constants";
 import { queueManager } from "./queue-manager/queue-manager";
 
@@ -99,7 +102,43 @@ process.on("uncaughtException", (error) => {
   }, 1000);
 });
 
+// Graceful shutdown - disconnect WebSocket
+process.on("SIGTERM", async () => {
+  logWithContext(
+    LogLevel.Info,
+    "SIGTERM received, shutting down gracefully",
+    {}
+  );
+  await wsService.disconnect();
+  process.exit(0);
+});
+
+process.on("SIGINT", async () => {
+  logWithContext(
+    LogLevel.Info,
+    "SIGINT received, shutting down gracefully",
+    {}
+  );
+  await wsService.disconnect();
+  process.exit(0);
+});
+
 const app = express();
+
+// CORS middleware - allow requests from browser
+app.use(
+  cors({
+    origin: true, // Allow all origins (for development)
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization",
+      "X-Signature",
+      "X-Webhook-Signature",
+    ],
+  })
+);
 
 // Security middleware
 app.use(helmet());
@@ -126,8 +165,8 @@ const generalRateLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-// Setup Swagger documentation
-setupSwagger(app);
+// Swagger documentation disabled - only webhook endpoint available
+// setupSwagger(app);
 
 // Determine environment mode
 const isDemoTrading = process.env.BYBIT_DEMO_TRADING === "true";
@@ -176,493 +215,30 @@ queueManager.setOrderStatusChecker(
   }
 );
 
-/**
- * @swagger
- * /health:
- *   get:
- *     summary: Health check endpoint
- *     tags: [Health]
- *     responses:
- *       200:
- *         description: Service is healthy
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/HealthResponse'
- */
-app.get("/health", generalRateLimiter, (req: Request, res: Response) => {
-  res.json({
-    status: "healthy",
-    service: "tradingview-bybit-bot",
-    mode: bybitClient.isDemoTrading()
-      ? TradingMode.Demo
-      : TradingMode.Production,
-    demoTrading: bybitClient.isDemoTrading(),
-  });
+// Initialize WebSocket service for real-time order updates
+const wsService = new WebSocketService({
+  apiKey,
+  apiSecret,
+  demoTrading: isDemoTrading,
 });
 
-/**
- * @swagger
- * /verify/bybit:
- *   get:
- *     summary: Verify Bybit API connection
- *     tags: [Health]
- *     description: Simple endpoint to verify Bybit API connection and authentication status
- *     responses:
- *       200:
- *         description: Bybit connection verified successfully
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/VerifyBybitResponse'
- *       401:
- *         description: Authentication failed or API keys not configured
- *       500:
- *         description: Connection failed
- */
-app.get(
-  "/verify/bybit",
-  generalRateLimiter,
-  async (req: Request, res: Response) => {
-    try {
-      // Check if API keys are configured
-      if (!apiKey || !apiSecret) {
-        const response: VerifyBybitErrorResponse = {
-          success: false,
-          message: "Bybit API credentials not configured",
-          connected: false,
-          authenticated: false,
-          mode: isDemoTrading ? TradingMode.Demo : TradingMode.Production,
-          demoTrading: isDemoTrading,
-          error: `Please set BYBIT_API_KEY and BYBIT_API_SECRET in your ${ENV_FILE} file`,
-          envFile: ENV_FILE,
-        };
-        return res.status(401).json(response);
-      }
+// Configure queue manager to use WebSocket for real-time updates
+queueManager.setWebSocketService(wsService);
 
-      // Test public endpoint (server time)
-      const serverTime = await bybitClient.getServerTime();
-      const connected = serverTime.retCode === 0;
-
-      if (!connected) {
-        const response: VerifyBybitErrorResponse = {
-          success: false,
-          message: "Failed to connect to Bybit API",
-          connected: false,
-          authenticated: false,
-          mode: bybitClient.isDemoTrading()
-            ? TradingMode.Demo
-            : TradingMode.Production,
-          demoTrading: bybitClient.isDemoTrading(),
-          error: serverTime.retMsg || "Connection failed",
-        };
-        return res.status(500).json(response);
-      }
-
-      // Test authenticated endpoint (account balance)
-      const balance = await bybitClient.getAccountBalance();
-      const authenticated = balance.retCode === 0;
-
-      if (authenticated) {
-        const response: VerifyBybitSuccessResponse = {
-          success: true,
-          message: "Bybit connection verified",
-          connected: true,
-          authenticated: true,
-          mode: bybitClient.isDemoTrading()
-            ? TradingMode.Demo
-            : TradingMode.Production,
-          demoTrading: bybitClient.isDemoTrading(),
-          serverTime: serverTime.result as ServerTimeResponse,
-          balance: balance.result as { list: Array<Record<string, unknown>> },
-        };
-        return res.json(response);
-      } else {
-        const response: VerifyBybitErrorResponse = {
-          success: false,
-          message: "Bybit authentication failed",
-          connected: true,
-          authenticated: false,
-          mode: bybitClient.isDemoTrading()
-            ? TradingMode.Demo
-            : TradingMode.Production,
-          demoTrading: bybitClient.isDemoTrading(),
-          error: balance.retMsg || "Authentication failed",
-          troubleshooting: {
-            checkApiKeys: "Verify your API keys are correct",
-            checkPermissions: "Ensure API key has Read-Write permissions",
-            checkMode: `Currently using ${
-              bybitClient.isDemoTrading() ? "demo trading" : "production"
-            } - ensure keys match`,
-            checkIP:
-              "If IP restriction is enabled, ensure your IP is whitelisted",
-          },
-        };
-        return res.status(401).json(response);
-      }
-    } catch (error) {
-      const err = error as GenericError;
-      const response: VerifyBybitErrorResponse = {
-        success: false,
-        message: "Failed to verify Bybit connection",
-        connected: false,
-        authenticated: false,
-        mode: bybitClient.isDemoTrading()
-          ? TradingMode.Demo
-          : TradingMode.Production,
-        demoTrading: bybitClient.isDemoTrading(),
-        error: err.message || DEFAULT_ERROR_MESSAGE,
-        details: err.response?.data || error,
-      };
-      return res.status(500).json(response);
+// Connect WebSocket (non-blocking)
+wsService.connect().catch((error) => {
+  logWithContext(
+    LogLevel.Warn,
+    "WebSocket connection failed, will use REST API polling",
+    {
+      error: error instanceof Error ? error.message : String(error),
+      note: "System will fall back to REST API polling for order status",
     }
-  }
-);
-
-/**
- * Shared function to execute a trade order (buy or sell)
- * Validates input and executes the order
- */
-async function executeTradeOrder(
-  side: OrderSide,
-  req: Request,
-  res: Response
-): Promise<Response> {
-  try {
-    const { symbol, quantity, order_type, price, stop_loss, take_profit } =
-      req.body;
-
-    // Validate symbol
-    const normalizedSymbol = (symbol || "").toUpperCase();
-    const symbolValidation = validateSymbol(normalizedSymbol);
-    if (!symbolValidation.valid) {
-      return res.status(400).json({
-        status: "error",
-        message: "Invalid symbol",
-        error: symbolValidation.error,
-      });
-    }
-
-    // Validate quantity
-    const quantityValidation = validateQuantity(quantity);
-    if (!quantityValidation.valid) {
-      return res.status(400).json({
-        status: "error",
-        message: "Invalid quantity",
-        error: quantityValidation.error,
-      });
-    }
-
-    const numQuantity =
-      typeof quantity === "string" ? parseFloat(quantity) : quantity;
-
-    // Validate order type
-    const rawOrderType = order_type || OrderType.Market;
-    const orderTypeValidation = validateOrderType(rawOrderType);
-    if (!orderTypeValidation.valid) {
-      return res.status(400).json({
-        status: "error",
-        message: "Invalid order type",
-        error: orderTypeValidation.error,
-      });
-    }
-
-    // Normalize order type to ensure consistent capitalization
-    // Validator accepts lowercase, but we need capitalized for comparisons
-    const orderType =
-      rawOrderType.toLowerCase() === "limit"
-        ? OrderType.Limit
-        : OrderType.Market;
-
-    // Validate price for Limit orders
-    if (orderType === OrderType.Limit) {
-      const priceValidation = validatePrice(price);
-      if (!priceValidation.valid) {
-        return res.status(400).json({
-          status: "error",
-          message: "Invalid price for Limit order",
-          error: priceValidation.error,
-        });
-      }
-    }
-
-    // Map limit_order_retry from snake_case to camelCase if provided
-    const limitOrderRetry = req.body.limit_order_retry
-      ? {
-          enabled:
-            req.body.limit_order_retry.enabled !== undefined
-              ? req.body.limit_order_retry.enabled
-              : true,
-          checkDelayMs:
-            req.body.limit_order_retry.check_delay_ms || DEFAULT_RETRY_DELAY_MS,
-          priceOffset:
-            req.body.limit_order_retry.price_offset || DEFAULT_PRICE_OFFSET,
-        }
-      : undefined;
-
-    const numPrice = price
-      ? typeof price === "string"
-        ? parseFloat(price)
-        : price
-      : undefined;
-
-    logWithContext(LogLevel.Info, `Executing ${side.toLowerCase()} order`, {
-      symbol: normalizedSymbol,
-      quantity: numQuantity,
-      orderType,
-      price: numPrice,
-    });
-
-    const result = await placeOrderRequest(requestServiceConfig, {
-      symbol: normalizedSymbol,
-      side,
-      orderType,
-      quantity: numQuantity,
-      price: orderType === OrderType.Limit ? numPrice : undefined,
-      stopLoss: stop_loss,
-      takeProfit: take_profit,
-      limitOrderRetry,
-    });
-
-    if (result.success) {
-      logWithContext(LogLevel.Info, `${side} order executed successfully`, {
-        symbol: normalizedSymbol,
-        orderId: result.orderId,
-      });
-      return res.json({
-        status: "success",
-        message: `${side.toLowerCase()} order executed`,
-        result,
-      });
-    } else {
-      logWithContext(LogLevel.Error, `${side} order execution failed`, {
-        symbol: normalizedSymbol,
-        error: result.error,
-      });
-      return res.status(500).json({
-        status: "error",
-        message: "Trade execution failed",
-        error: result.error,
-        result,
-      });
-    }
-  } catch (error) {
-    const err = error as { message?: string };
-    logWithContext(
-      LogLevel.Error,
-      `Error executing ${side.toLowerCase()} order`,
-      {
-        error: err.message,
-        stack: err instanceof Error ? err.stack : undefined,
-      }
-    );
-    return res.status(500).json({
-      status: "error",
-      message: err.message || "Internal server error",
-    });
-  }
-}
-
-/**
- * @swagger
- * /trade/buy:
- *   post:
- *     summary: Open a buy position
- *     tags: [Trade]
- *     description: Execute a buy order on Bybit. Perfect for testing directly from Swagger UI.
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             $ref: '#/components/schemas/TradeBuyRequest'
- *     responses:
- *       200:
- *         description: Buy order executed successfully
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 status:
- *                   type: string
- *                   example: "success"
- *                 message:
- *                   type: string
- *                   example: "buy order executed"
- *                 result:
- *                   type: object
- *                   properties:
- *                     success:
- *                       type: boolean
- *                       example: true
- *                     orderId:
- *                       type: string
- *                       example: "12345678"
- *       400:
- *         description: Bad request - missing or invalid parameters
- *       500:
- *         description: Trade execution failed
- */
-app.post("/trade/buy", generalRateLimiter, (req: Request, res: Response) => {
-  return executeTradeOrder(OrderSide.Buy, req, res);
+  );
 });
 
-/**
- * @swagger
- * /trade/sell:
- *   post:
- *     summary: Open a sell position
- *     tags: [Trade]
- *     description: Execute a sell order on Bybit. Perfect for testing directly from Swagger UI.
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             $ref: '#/components/schemas/TradeSellRequest'
- *     responses:
- *       200:
- *         description: Sell order executed successfully
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 status:
- *                   type: string
- *                   example: "success"
- *                 message:
- *                   type: string
- *                   example: "sell order executed"
- *                 result:
- *                   type: object
- *                   properties:
- *                     success:
- *                       type: boolean
- *                       example: true
- *                     orderId:
- *                       type: string
- *                       example: "12345678"
- *       400:
- *         description: Bad request - missing or invalid parameters
- *       500:
- *         description: Trade execution failed
- */
-app.post("/trade/sell", generalRateLimiter, (req: Request, res: Response) => {
-  return executeTradeOrder(OrderSide.Sell, req, res);
-});
-
-/**
- * @swagger
- * /trade/close:
- *   post:
- *     summary: Close an open position
- *     tags: [Trade]
- *     description: Close an existing position for a symbol. Perfect for testing directly from Swagger UI.
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             $ref: '#/components/schemas/TradeCloseRequest'
- *     responses:
- *       200:
- *         description: Position closed successfully
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 status:
- *                   type: string
- *                   example: "success"
- *                 message:
- *                   type: string
- *                   example: "close order executed"
- *                 result:
- *                   type: object
- *                   properties:
- *                     success:
- *                       type: boolean
- *                       example: true
- *                     orderId:
- *                       type: string
- *                       example: "12345678"
- *       400:
- *         description: Bad request - missing symbol
- *       500:
- *         description: Failed to close position
- */
-app.post(
-  "/trade/close",
-  generalRateLimiter,
-  async (req: Request, res: Response) => {
-    try {
-      const { symbol } = req.body;
-
-      if (!symbol) {
-        return res.status(400).json({
-          status: "error",
-          message: "Missing required field",
-          error: "symbol is required",
-        });
-      }
-
-      const normalizedSymbol = symbol.toUpperCase();
-      const symbolValidation = validateSymbol(normalizedSymbol);
-      if (!symbolValidation.valid) {
-        return res.status(400).json({
-          status: "error",
-          message: "Invalid symbol",
-          error: symbolValidation.error,
-        });
-      }
-
-      logWithContext(LogLevel.Info, "Closing position", {
-        symbol: normalizedSymbol,
-      });
-
-      const result = await closePositionRequest(
-        requestServiceConfig,
-        normalizedSymbol
-      );
-
-      if (result.success) {
-        logWithContext(LogLevel.Info, "Position closed successfully", {
-          symbol: normalizedSymbol,
-          orderId: result.orderId,
-        });
-        return res.json({
-          status: "success",
-          message: "close order executed",
-          result,
-        });
-      } else {
-        logWithContext(LogLevel.Error, POSITION_CLOSE_ERROR, {
-          symbol: normalizedSymbol,
-          error: result.error,
-        });
-        return res.status(500).json({
-          status: "error",
-          message: POSITION_CLOSE_ERROR,
-          error: result.error,
-          result,
-        });
-      }
-    } catch (error) {
-      const err = error as SimpleError;
-      logWithContext(LogLevel.Error, "Error closing position", {
-        error: err.message,
-        stack: err instanceof Error ? err.stack : undefined,
-      });
-      return res.status(500).json({
-        status: "error",
-        message: err.message || "Internal server error",
-      });
-    }
-  }
-);
+// All endpoints disabled except /webhook
+// Health, WebSocket status, verify, and trade endpoints removed for security
 
 /**
  * @swagger
