@@ -13,21 +13,8 @@ import {
   checkOrderStatusRequest,
 } from "./request-service/request-service";
 import { validateWebhook } from "./webhook-validator";
-import type {
-  WebhookPayload,
-  VerifyBybitSuccessResponse,
-  VerifyBybitErrorResponse,
-  ServerTimeResponse,
-  GenericError,
-  SimpleError,
-} from "./types";
-import {
-  OrderType,
-  OrderSide,
-  Action,
-  TradingMode,
-  OrderStatus,
-} from "./types";
+import type { WebhookPayload, SimpleError } from "./types";
+import { OrderType, OrderSide, Action, TradingMode } from "./types";
 import { LogLevel } from "./logger/types";
 import { setupSwagger } from "./swagger";
 import { resolve } from "path";
@@ -37,24 +24,16 @@ import {
   validateQuantity,
   validatePrice,
   validateAction,
-  validateOrderType,
 } from "./validators/validators";
 import {
   RATE_LIMIT_WINDOW_MS,
   RATE_LIMIT_MAX_REQUESTS,
-  QUEUE_CLEANUP_INTERVAL_MS,
   DEFAULT_RETRY_DELAY_MS,
   DEFAULT_PRICE_OFFSET,
   PENDING_ORDER_CHECK_TIMEOUT_MS,
   WAIT_FOR_ORDER_COMPLETION,
-  ORDER_COMPLETION_CHECK_INTERVAL_MS,
-  ORDER_COMPLETION_MAX_WAIT_MS,
   EXPRESS_BODY_PARSER_LIMIT,
   DEFAULT_PORT,
-  RATE_LIMIT_MULTIPLIER_GENERAL,
-  DEFAULT_ERROR_MESSAGE,
-  POSITION_CLOSE_ERROR,
-  BYBIT_SUCCESS_CODE,
 } from "./constants";
 import { queueManager } from "./queue-manager/queue-manager";
 
@@ -153,14 +132,6 @@ const webhookRateLimiter = rateLimit({
   message: {
     error: "Too many requests, please try again later",
   },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-// General rate limiting for other endpoints
-const generalRateLimiter = rateLimit({
-  windowMs: RATE_LIMIT_WINDOW_MS,
-  max: RATE_LIMIT_MAX_REQUESTS * RATE_LIMIT_MULTIPLIER_GENERAL, // More lenient for non-webhook endpoints
   standardHeaders: true,
   legacyHeaders: false,
 });

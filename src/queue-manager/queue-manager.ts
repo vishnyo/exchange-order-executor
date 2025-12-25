@@ -72,9 +72,13 @@ export class QueueManager {
     this.wsService = wsService;
     this.useWebSocket = true;
 
-    logWithContext(LogLevel.Info, "WebSocket service configured for queue manager", {
-      useWebSocket: true,
-    });
+    logWithContext(
+      LogLevel.Info,
+      "WebSocket service configured for queue manager",
+      {
+        useWebSocket: true,
+      }
+    );
   }
 
   /**
@@ -281,12 +285,16 @@ export class QueueManager {
           ) {
             // Order was canceled or rejected - mark as cleared so next order can proceed
             this.markOrderCanceled(symbol, orderId);
-            logWithContext(LogLevel.Info, "Order canceled/rejected via WebSocket", {
-              symbol,
-              orderId,
-              status: event.status,
-              note: "Order cleared from queue, next order can proceed",
-            });
+            logWithContext(
+              LogLevel.Info,
+              "Order canceled/rejected via WebSocket",
+              {
+                symbol,
+                orderId,
+                status: event.status,
+                note: "Order cleared from queue, next order can proceed",
+              }
+            );
           }
         });
       }
@@ -321,11 +329,15 @@ export class QueueManager {
     if (request) {
       // Mark as "filled" from queue perspective (cleared, won't block next order)
       request.orderFilled = true;
-      logWithContext(LogLevel.Info, "Order marked as canceled/cleared in queue", {
-        symbol,
-        orderId,
-        note: "Order was canceled externally, allowing next order to proceed",
-      });
+      logWithContext(
+        LogLevel.Info,
+        "Order marked as canceled/cleared in queue",
+        {
+          symbol,
+          orderId,
+          note: "Order was canceled externally, allowing next order to proceed",
+        }
+      );
     }
   }
 
@@ -349,7 +361,10 @@ export class QueueManager {
       if (this.checkOpenOrdersFn) {
         try {
           const openOrdersResult = await this.checkOpenOrdersFn(symbol);
-          if (openOrdersResult && openOrdersResult.retCode === BYBIT_SUCCESS_CODE) {
+          if (
+            openOrdersResult &&
+            openOrdersResult.retCode === BYBIT_SUCCESS_CODE
+          ) {
             const orderList = (openOrdersResult.result?.list || []) as Array<{
               orderId?: string;
               orderStatus?: string;
