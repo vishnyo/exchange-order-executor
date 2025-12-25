@@ -43,14 +43,9 @@ export class ByBitClient {
     });
 
     if (process.env.DEBUG === "true") {
-      const expectedBaseUrl = this.demoTrading
-        ? "https://api-demo.bybit.com"
-        : "https://api.bybit.com";
-
       logWithContext("debug", "BybitClientSDK initialized", {
         mode: this.demoTrading ? TradingMode.Demo : TradingMode.Production,
         demoTrading: this.demoTrading,
-        expectedBaseUrl,
         apiKeyLength: config.apiKey?.length || 0,
         apiSecretLength: config.apiSecret?.length || 0,
         note: "SDK automatically sets baseUrl based on configuration",
