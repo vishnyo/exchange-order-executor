@@ -6,9 +6,9 @@ import {
   MAX_QUANTITY,
   MIN_PRICE,
   MAX_PRICE,
-} from "./constants";
+} from "../constants";
 import type { ValidationResult } from "./types";
-import { Action, OrderType } from "./types";
+import { Action, OrderType } from "../types";
 
 /**
  * Validate and normalize trading symbol

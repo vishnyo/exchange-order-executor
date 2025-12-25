@@ -3,14 +3,15 @@
  * Handles sequential processing of orders per symbol with status tracking
  */
 
-import { logger, logWithContext } from "../logger";
+import { logger, logWithContext } from "../logger/logger";
 import {
   REQUEST_TIMEOUT_MS,
   QUEUE_CLEANUP_INTERVAL_MS,
   QUEUE_MAX_AGE_MS,
 } from "../constants";
 import type { QueuedRequest } from "./types";
-import { QueueStatus, LogLevel } from "../types";
+import { QueueStatus } from "../types";
+import { LogLevel } from "../logger/types";
 
 /**
  * Queue Manager class for managing symbol-specific request queues

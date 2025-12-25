@@ -1,5 +1,5 @@
 // Queue Manager Types
-import { QueueStatus } from "../types";
+import type { QueueStatus } from "../types";
 
 export interface QueuedRequest {
   resolve: (value: unknown) => void;
@@ -10,4 +10,3 @@ export interface QueuedRequest {
   orderId?: string; // Order ID if order was placed
   action?: string; // Order action (buy/sell/close)
 }
-

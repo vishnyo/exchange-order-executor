@@ -3,7 +3,7 @@ import dotenv from "dotenv";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 // Using official bybit-api SDK (handles authentication automatically)
-import { ByBitClient as ByBitClient } from "./bybit-client/bybit-client";
+import { ByBitClient } from "./bybit-client/bybit-client";
 import { OrderService } from "./order-service/order-service";
 import {
   placeOrderRequest,
@@ -26,18 +26,18 @@ import {
   Action,
   TradingMode,
   OrderStatus,
-  LogLevel,
 } from "./types";
+import { LogLevel } from "./logger/types";
 import { setupSwagger } from "./swagger";
 import { resolve } from "path";
-import { logger, logWithContext } from "./logger";
+import { logger, logWithContext } from "./logger/logger";
 import {
   validateSymbol,
   validateQuantity,
   validatePrice,
   validateAction,
   validateOrderType,
-} from "./validators";
+} from "./validators/validators";
 import {
   RATE_LIMIT_WINDOW_MS,
   RATE_LIMIT_MAX_REQUESTS,

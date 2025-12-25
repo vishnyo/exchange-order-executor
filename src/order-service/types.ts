@@ -22,4 +22,3 @@ export interface QuantityValidation {
   adjusted: boolean;
   reason?: string;
 }
-

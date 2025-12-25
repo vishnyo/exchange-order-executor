@@ -38,13 +38,6 @@ export enum OrderStatus {
   Unknown = "Unknown",
 }
 
-export enum LogLevel {
-  Error = "error",
-  Warn = "warn",
-  Info = "info",
-  Debug = "debug",
-}
-
 // Order Types (shared)
 export interface PlaceOrderParams {
   symbol: string;
@@ -156,103 +149,12 @@ export interface WebhookPayload extends Partial<TradingViewPlaceholders> {
   };
 }
 
-// Verify Bybit Response Types
-export interface ServerTime {
-  timeSecond: string;
-  timeNano: string;
-}
-
-export interface CoinBalance {
-  coin: string;
-  walletBalance: string;
-  equity: string;
-  usdValue: string;
-  unrealisedPnl: string;
-  locked: string;
-  marginCollateral: boolean;
-  spotBorrow?: string;
-  availableToBorrow?: string;
-  bonus?: string;
-  accruedInterest?: string;
-  availableToWithdraw?: string;
-  totalOrderIM?: string;
-  totalPositionMM?: string;
-  borrowAmount?: string;
-  totalPositionIM?: string;
-  cumRealisedPnl?: string;
-  collateralSwitch?: boolean;
-  spotHedgingQty?: string;
-}
-
-export interface AccountBalance {
-  accountType: string;
-  totalEquity: string;
-  totalWalletBalance: string;
-  totalPerpUPL: string;
-  accountIMRate?: string;
-  totalMaintenanceMarginByMp?: string;
-  totalInitialMargin?: string;
-  accountMMRate?: string;
-  accountMMRateByMp?: string;
-  accountIMRateByMp?: string;
-  totalInitialMarginByMp?: string;
-  totalMaintenanceMargin?: string;
-  totalMarginBalance?: string;
-  totalAvailableBalance?: string;
-  accountLTV?: string;
-  coin: CoinBalance[];
-}
-
-export interface WalletBalanceResult {
-  list: Array<Record<string, unknown>>;
-}
-
-export interface VerifyBybitSuccessResponse {
-  success: true;
-  message: string;
-  connected: true;
-  authenticated: true;
-  mode: TradingMode;
-  demoTrading: boolean;
-  serverTime: ServerTime;
-  balance: WalletBalanceResult;
-}
-
-export interface VerifyBybitErrorResponse {
-  success: false;
-  message: string;
-  connected: boolean;
-  authenticated: false;
-  mode: TradingMode;
-  demoTrading: boolean;
-  error: string;
-  troubleshooting?: {
-    checkApiKeys?: string;
-    checkPermissions?: string;
-    checkMode?: string;
-    checkIP?: string;
-  };
-  details?: unknown;
-  envFile?: string;
-  serverTime?: ServerTime;
-}
-
-export type VerifyBybitResponse =
-  | VerifyBybitSuccessResponse
-  | VerifyBybitErrorResponse;
-
 // Pending Order Types
 export interface PendingOrder {
   symbol: string;
   orderId: string;
   side: OrderSide;
   timestamp: number;
-}
-
-// Validation Types
-export interface ValidationResult {
-  valid: boolean;
-  error?: string;
 }
 
 // Generic Error Types
@@ -270,7 +172,16 @@ export type {
   SimpleError,
   SubmitOrderData,
   HistoricOrderData,
+  ServerTime,
+  CoinBalance,
+  AccountBalance,
+  WalletBalanceResult,
+  VerifyBybitSuccessResponse,
+  VerifyBybitErrorResponse,
+  VerifyBybitResponse,
 } from "./bybit-client/types";
 export type { QuantityValidation } from "./order-service/types";
 export type { RequestServiceConfig } from "./request-service/types";
 export type { QueuedRequest } from "./queue-manager/types";
+export type { ValidationResult } from "./validators/types";
+export { LogLevel } from "./logger/types";

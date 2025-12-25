@@ -10,13 +10,14 @@
 import type { QuantityValidation, BybitClientInterface } from "./types";
 import type { PlaceOrderParams, OrderResult } from "../types";
 import type { SubmitOrderData, HistoricOrderData } from "../bybit-client/types";
-import { OrderType, OrderSide, OrderStatus, LogLevel } from "../types";
+import { OrderType, OrderSide, OrderStatus } from "../types";
+import { LogLevel } from "../logger/types";
 import {
   DEFAULT_RETRY_DELAY_MS,
   DEFAULT_PRICE_OFFSET,
   MAX_RETRY_ATTEMPTS,
 } from "../constants";
-import { logWithContext } from "../logger";
+import { logWithContext } from "../logger/logger";
 
 /**
  * Order Service class

@@ -6,4 +6,3 @@ export interface RequestServiceConfig {
   bybitClient: ByBitClient;
   orderService: OrderService;
 }
-

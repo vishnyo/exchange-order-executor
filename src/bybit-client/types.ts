@@ -184,3 +184,89 @@ export interface HistoricOrderData {
   cumExecValue?: string;
   cumExecQty?: string;
 }
+
+// Bybit API Response Types (used in verify endpoint and account operations)
+export interface ServerTime {
+  timeSecond: string;
+  timeNano: string;
+}
+
+export interface CoinBalance {
+  coin: string;
+  walletBalance: string;
+  equity: string;
+  usdValue: string;
+  unrealisedPnl: string;
+  locked: string;
+  marginCollateral: boolean;
+  spotBorrow?: string;
+  availableToBorrow?: string;
+  bonus?: string;
+  accruedInterest?: string;
+  availableToWithdraw?: string;
+  totalOrderIM?: string;
+  totalPositionMM?: string;
+  borrowAmount?: string;
+  totalPositionIM?: string;
+  cumRealisedPnl?: string;
+  collateralSwitch?: boolean;
+  spotHedgingQty?: string;
+}
+
+export interface AccountBalance {
+  accountType: string;
+  totalEquity: string;
+  totalWalletBalance: string;
+  totalPerpUPL: string;
+  accountIMRate?: string;
+  totalMaintenanceMarginByMp?: string;
+  totalInitialMargin?: string;
+  accountMMRate?: string;
+  accountMMRateByMp?: string;
+  accountIMRateByMp?: string;
+  totalInitialMarginByMp?: string;
+  totalMaintenanceMargin?: string;
+  totalMarginBalance?: string;
+  totalAvailableBalance?: string;
+  accountLTV?: string;
+  coin: CoinBalance[];
+}
+
+export interface WalletBalanceResult {
+  list: Array<Record<string, unknown>>;
+}
+
+// Verify Bybit Response Types
+export interface VerifyBybitSuccessResponse {
+  success: true;
+  message: string;
+  connected: true;
+  authenticated: true;
+  mode: import("../types").TradingMode;
+  demoTrading: boolean;
+  serverTime: ServerTimeResponse;
+  balance: WalletBalanceResult;
+}
+
+export interface VerifyBybitErrorResponse {
+  success: false;
+  message: string;
+  connected: boolean;
+  authenticated: false;
+  mode: import("../types").TradingMode;
+  demoTrading: boolean;
+  error: string;
+  troubleshooting?: {
+    checkApiKeys?: string;
+    checkPermissions?: string;
+    checkMode?: string;
+    checkIP?: string;
+  };
+  details?: unknown;
+  envFile?: string;
+  serverTime?: ServerTimeResponse;
+}
+
+export type VerifyBybitResponse =
+  | VerifyBybitSuccessResponse
+  | VerifyBybitErrorResponse;

@@ -4,7 +4,7 @@ import {
   validatePrice,
   validateAction,
   validateOrderType,
-} from "../validators";
+} from "../validators/validators";
 
 describe("Validators", () => {
   describe("validateSymbol", () => {

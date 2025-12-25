@@ -17,20 +17,15 @@ import type {
   InstrumentInfo,
 } from "./types";
 import type { PlaceOrderParams, OrderResult } from "../types";
-import {
-  OrderType,
-  OrderSide,
-  TradingMode,
-  OrderStatus,
-  LogLevel,
-} from "../types";
+import { OrderType, OrderSide, TradingMode, OrderStatus } from "../types";
+import { LogLevel } from "../logger/types";
 import {
   BYBIT_CATEGORY_LINEAR,
   BYBIT_ACCOUNT_TYPE_UNIFIED,
   DEFAULT_ERROR_MESSAGE,
   POSITION_CLOSE_ERROR,
 } from "../constants";
-import { logger, logWithContext } from "../logger";
+import { logger, logWithContext } from "../logger/logger";
 
 export class ByBitClient {
   private client: RestClientV5;

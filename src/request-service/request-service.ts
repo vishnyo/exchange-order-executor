@@ -10,8 +10,8 @@ import type {
   OrderStatusResponse,
 } from "../types";
 import type { RequestServiceConfig } from "./types";
-import { LogLevel } from "../types";
-import { logWithContext } from "../logger";
+import { LogLevel } from "../logger/types";
+import { logWithContext } from "../logger/logger";
 
 /**
  * Place an order request

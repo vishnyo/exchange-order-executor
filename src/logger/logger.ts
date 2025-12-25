@@ -3,7 +3,7 @@ import { LogLevel } from "./types";
 import {
   DEFAULT_LOG_LEVEL_PRODUCTION,
   DEFAULT_LOG_LEVEL_DEVELOPMENT,
-} from "./constants";
+} from "../constants";
 
 /**
  * Sanitize sensitive data from objects before logging
