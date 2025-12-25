@@ -7,14 +7,7 @@ import {
   MIN_PRICE,
   MAX_PRICE,
 } from "./constants";
-
-/**
- * Validation result
- */
-export interface ValidationResult {
-  valid: boolean;
-  error?: string;
-}
+import type { ValidationResult } from "./types";
 
 /**
  * Validate and normalize trading symbol
@@ -26,7 +19,10 @@ export function validateSymbol(symbol: string | undefined): ValidationResult {
 
   const normalized = symbol.toUpperCase().replace(/\.P$/, "");
 
-  if (normalized.length < MIN_SYMBOL_LENGTH || normalized.length > MAX_SYMBOL_LENGTH) {
+  if (
+    normalized.length < MIN_SYMBOL_LENGTH ||
+    normalized.length > MAX_SYMBOL_LENGTH
+  ) {
     return {
       valid: false,
       error: `Symbol must be between ${MIN_SYMBOL_LENGTH} and ${MAX_SYMBOL_LENGTH} characters`,
@@ -36,7 +32,8 @@ export function validateSymbol(symbol: string | undefined): ValidationResult {
   if (!SYMBOL_PATTERN.test(normalized)) {
     return {
       valid: false,
-      error: "Symbol contains invalid characters. Only alphanumeric characters allowed",
+      error:
+        "Symbol contains invalid characters. Only alphanumeric characters allowed",
     };
   }
 
@@ -46,7 +43,9 @@ export function validateSymbol(symbol: string | undefined): ValidationResult {
 /**
  * Validate quantity
  */
-export function validateQuantity(quantity: number | string | undefined): ValidationResult {
+export function validateQuantity(
+  quantity: number | string | undefined
+): ValidationResult {
   if (quantity === undefined || quantity === null) {
     return { valid: false, error: "Quantity is required" };
   }
@@ -82,7 +81,9 @@ export function validateQuantity(quantity: number | string | undefined): Validat
 /**
  * Validate price
  */
-export function validatePrice(price: number | string | undefined): ValidationResult {
+export function validatePrice(
+  price: number | string | undefined
+): ValidationResult {
   if (price === undefined || price === null) {
     return { valid: false, error: "Price is required" };
   }
@@ -132,7 +133,9 @@ export function validateAction(action: string | undefined): ValidationResult {
 /**
  * Validate order type
  */
-export function validateOrderType(orderType: string | undefined): ValidationResult {
+export function validateOrderType(
+  orderType: string | undefined
+): ValidationResult {
   if (!orderType) {
     return { valid: true }; // Optional, defaults to Market
   }
@@ -149,4 +152,3 @@ export function validateOrderType(orderType: string | undefined): ValidationResu
 
   return { valid: true };
 }
-

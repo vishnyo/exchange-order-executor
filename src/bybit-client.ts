@@ -4,6 +4,22 @@ import type {
   PlaceOrderParams,
   OrderResult,
   Position,
+  InstrumentInfo,
+  BybitApiResponse,
+  BybitOpenOrdersResponse,
+  BybitErrorResponse,
+  BybitSimpleError,
+  BybitOrderError,
+  OrderStatusResponse,
+  OrderData,
+  HistoricOrderData,
+  PositionsResponse,
+  QuantityValidation,
+  SubmitOrderData,
+  InstrumentData,
+  TickerData,
+  ServerTimeResponse,
+  SimpleError,
 } from "./types";
 import {
   DEFAULT_RETRY_DELAY_MS,
@@ -12,23 +28,7 @@ import {
 } from "./constants";
 import { logger, logWithContext } from "./logger";
 
-/**
- * Bybit Client using the official bybit-api SDK
- * This is a wrapper around the SDK to match our existing interface
- */
-interface InstrumentInfo {
-  qtyStep?: string;
-  minOrderQty?: string;
-  maxOrderQty?: string;
-  priceFilter?: {
-    minPrice?: string;
-    maxPrice?: string;
-    tickSize?: string; // Price step (priceStep)
-  };
-  tickSize?: string; // Price step (alternative location)
-}
-
-export class BybitClientSDK {
+export class ByBitClient {
   private client: RestClientV5;
   private demoTrading: boolean;
   private instrumentCache: Map<string, InstrumentInfo> = new Map();
@@ -69,18 +69,14 @@ export class BybitClientSDK {
     return this.demoTrading;
   }
 
-  async getAccountBalance(): Promise<{
-    retCode: number;
-    retMsg: string;
-    result: unknown;
-  }> {
+  async getAccountBalance(): Promise<BybitApiResponse> {
     try {
       const result = await this.client.getWalletBalance({
         accountType: "UNIFIED",
       });
       // SDK returns result directly, wrap it in our format
       if (result && typeof result === "object" && "retCode" in result) {
-        return result as { retCode: number; retMsg: string; result: unknown };
+        return result as BybitApiResponse;
       }
       return {
         retCode: 0,
@@ -93,18 +89,7 @@ export class BybitClientSDK {
         stack: error instanceof Error ? error.stack : undefined,
       });
       // SDK errors can be in different formats
-      const err = error as {
-        retCode?: number;
-        retMsg?: string;
-        response?: {
-          retCode?: number;
-          retMsg?: string;
-          data?: { retCode?: number; retMsg?: string };
-        };
-        message?: string;
-        body?: { retCode?: number; retMsg?: string };
-        statusCode?: number;
-      };
+      const err = error as BybitErrorResponse;
 
       // Try to extract error from various possible locations
       const retCode =
@@ -163,11 +148,7 @@ export class BybitClientSDK {
         result: { list: result ? [result] : [] },
       };
     } catch (error) {
-      const err = error as {
-        retCode?: number;
-        retMsg?: string;
-        response?: { retCode?: number; retMsg?: string };
-      };
+      const err = error as BybitSimpleError;
       return {
         retCode: err.retCode || err.response?.retCode || -1,
         retMsg: err.retMsg || err.response?.retMsg || "Unknown error",
@@ -181,47 +162,31 @@ export class BybitClientSDK {
    * @param symbol - Trading symbol
    * @returns List of open orders or empty array
    */
-  async getOpenOrders(symbol: string): Promise<{
-    retCode: number;
-    retMsg: string;
-    result?: { list?: unknown[] };
-  }> {
+  async getOpenOrders(symbol: string): Promise<BybitOpenOrdersResponse> {
     try {
-      // Use the internal method that's already used in getOrderStatus
-      const result = await (
-        this.client as unknown as {
-          getOpenOrders?: (params: {
-            category: string;
-            symbol: string;
-          }) => Promise<{
-            retCode: number;
-            retMsg: string;
-            result?: { list?: unknown[] };
-          }>;
-        }
-      ).getOpenOrders?.({
+      // Use the proper SDK method: getActiveOrders
+      const result = await this.client.getActiveOrders({
         category: "linear",
         symbol: symbol,
       });
 
-      if (result && typeof result === "object" && "retCode" in result) {
-        return result as {
-          retCode: number;
-          retMsg: string;
-          result?: { list?: unknown[] };
+      // Convert SDK response format to our expected format
+      if (result && result.retCode === 0 && result.result) {
+        return {
+          retCode: result.retCode,
+          retMsg: result.retMsg,
+          result: {
+            list: Array.isArray(result.result.list) ? result.result.list : [],
+          },
         };
       }
       return {
-        retCode: 0,
-        retMsg: "OK",
+        retCode: result?.retCode || 0,
+        retMsg: result?.retMsg || "OK",
         result: { list: [] },
       };
     } catch (error) {
-      const err = error as {
-        retCode?: number;
-        retMsg?: string;
-        response?: { retCode?: number; retMsg?: string };
-      };
+      const err = error as BybitSimpleError;
       return {
         retCode: err.retCode || err.response?.retCode || -1,
         retMsg: err.retMsg || err.response?.retMsg || "Unknown error",
@@ -290,14 +255,7 @@ export class BybitClientSDK {
       });
 
       if (result.retCode === 0) {
-        const orderData = result.result as {
-          orderId?: string;
-          avgPrice?: string;
-          price?: string;
-          orderStatus?: string;
-          cumExecValue?: string;
-          cumExecQty?: string;
-        };
+        const orderData = result.result as SubmitOrderData;
 
         // For Limit orders, don't trust the immediate orderStatus from submitOrder
         // Bybit may return "Filled" status immediately even though the order is still pending
@@ -392,11 +350,7 @@ export class BybitClientSDK {
         };
       }
     } catch (error) {
-      const err = error as {
-        retCode?: number;
-        retMsg?: string;
-        message?: string;
-      };
+      const err = error as BybitOrderError;
       return {
         success: false,
         error: err.retMsg || err.message || "Failed to place order",
@@ -409,11 +363,7 @@ export class BybitClientSDK {
     try {
       // First, get current position
       const positions = await this.getPositions(symbol);
-      const positionsResult = positions as {
-        retCode?: number;
-        retMsg?: string;
-        result?: { list?: Position[] };
-      };
+      const positionsResult = positions as PositionsResponse;
 
       if (positionsResult.retCode !== 0) {
         return {
@@ -460,7 +410,7 @@ export class BybitClientSDK {
         quantity: size,
       });
     } catch (error) {
-      const err = error as { message?: string };
+      const err = error as SimpleError;
       return {
         success: false,
         error: err.message || "Failed to close position",
@@ -478,7 +428,7 @@ export class BybitClientSDK {
       const result = await this.client.getServerTime();
       // SDK returns result directly, wrap it in our format
       if (result && typeof result === "object" && "retCode" in result) {
-        return result as { retCode: number; retMsg: string; result: unknown };
+        return result as BybitApiResponse;
       }
       return {
         retCode: 0,
@@ -486,11 +436,7 @@ export class BybitClientSDK {
         result: result || {},
       };
     } catch (error) {
-      const err = error as {
-        retCode?: number;
-        retMsg?: string;
-        response?: { retCode?: number; retMsg?: string };
-      };
+      const err = error as BybitSimpleError;
       return {
         retCode: err.retCode || err.response?.retCode || -1,
         retMsg: err.retMsg || err.response?.retMsg || "Unknown error",
@@ -516,20 +462,7 @@ export class BybitClientSDK {
       });
 
       if (result.retCode === 0 && result.result?.list?.[0]) {
-        const instrument = result.result.list[0] as {
-          qtyStep?: string;
-          lotSizeFilter?: {
-            qtyStep?: string;
-            minOrderQty?: string;
-            maxOrderQty?: string;
-          };
-          priceFilter?: {
-            minPrice?: string;
-            maxPrice?: string;
-            tickSize?: string;
-          };
-          tickSize?: string;
-        };
+        const instrument = result.result.list[0] as InstrumentData;
 
         const info: InstrumentInfo = {
           qtyStep: instrument.lotSizeFilter?.qtyStep || instrument.qtyStep,
@@ -594,10 +527,7 @@ export class BybitClientSDK {
       });
 
       if (result.retCode === 0 && result.result?.list?.[0]) {
-        const ticker = result.result.list[0] as {
-          lastPrice?: string;
-          markPrice?: string;
-        };
+        const ticker = result.result.list[0] as TickerData;
         const price = parseFloat(ticker.lastPrice || ticker.markPrice || "0");
         return price > 0 ? price : null;
       }
@@ -621,50 +551,31 @@ export class BybitClientSDK {
   async getOrderStatus(
     orderId: string,
     symbol: string
-  ): Promise<{
-    success: boolean;
-    filled: boolean;
-    orderStatus?: string;
-    filledPrice?: number;
-    data?: unknown;
-  }> {
+  ): Promise<OrderStatusResponse> {
     try {
-      // Query open orders for the symbol
-      const openOrdersResult = await (
-        this.client as unknown as {
-          getOpenOrders?: (params: {
-            category: string;
-            symbol: string;
-          }) => Promise<{
-            retCode: number;
-            retMsg: string;
-            result?: { list?: unknown[] };
-          }>;
-        }
-      ).getOpenOrders?.({
+      // Query open orders for the symbol using the proper SDK method
+      const openOrdersResult = await this.client.getActiveOrders({
         category: "linear",
         symbol: symbol,
       });
 
-      if (openOrdersResult && openOrdersResult.retCode === 0) {
-        const orderList =
-          (openOrdersResult.result as { list?: unknown[] })?.list || [];
+      if (
+        openOrdersResult &&
+        openOrdersResult.retCode === 0 &&
+        openOrdersResult.result
+      ) {
+        const orderList = Array.isArray(openOrdersResult.result.list)
+          ? openOrdersResult.result.list
+          : [];
 
         // Check if our order is in the open orders list
         const openOrder = orderList.find(
-          (order: unknown) =>
-            (order as { orderId?: string })?.orderId === orderId
+          (order: unknown) => (order as OrderData)?.orderId === orderId
         );
 
         if (openOrder) {
           // Order is still open
-          const order = openOrder as {
-            orderStatus?: string;
-            avgPrice?: string;
-            price?: string;
-            leavesQty?: string;
-            cumExecQty?: string;
-          };
+          const order = openOrder as OrderData;
           const orderStatus = order.orderStatus || "New";
 
           // Check if order is partially filled (has executed quantity)
@@ -693,38 +604,25 @@ export class BybitClientSDK {
 
       // Order not found in open orders - try to get order history
       try {
-        const historyResult = await (
-          this.client as unknown as {
-            getHistoricOrders?: (params: {
-              category: string;
-              symbol: string;
-            }) => Promise<{
-              retCode: number;
-              retMsg: string;
-              result?: { list?: unknown[] };
-            }>;
-          }
-        ).getHistoricOrders?.({
+        const historyResult = await this.client.getHistoricOrders({
           category: "linear",
           symbol: symbol,
         });
 
-        if (historyResult && historyResult.retCode === 0) {
-          const historyList =
-            (historyResult.result as { list?: unknown[] })?.list || [];
+        if (
+          historyResult &&
+          historyResult.retCode === 0 &&
+          historyResult.result
+        ) {
+          const historyList = Array.isArray(historyResult.result.list)
+            ? historyResult.result.list
+            : [];
           const historicOrder = historyList.find(
-            (order: unknown) =>
-              (order as { orderId?: string })?.orderId === orderId
+            (order: unknown) => (order as OrderData)?.orderId === orderId
           );
 
           if (historicOrder) {
-            const order = historicOrder as {
-              orderStatus?: string;
-              avgPrice?: string;
-              price?: string;
-              cumExecValue?: string;
-              cumExecQty?: string;
-            };
+            const order = historicOrder as HistoricOrderData;
             const status = order.orderStatus || "";
             // OrderStatus: Filled, PartiallyFilled, Cancelled, Rejected, New
             const isFilled =
@@ -823,7 +721,7 @@ export class BybitClientSDK {
         };
       }
     } catch (error) {
-      const err = error as { retMsg?: string; message?: string };
+      const err = error as BybitOrderError;
       return {
         success: false,
         error: err.retMsg || err.message || "Failed to cancel order",
@@ -1095,7 +993,7 @@ export class BybitClientSDK {
   async validateAndAdjustQuantity(
     symbol: string,
     quantity: number
-  ): Promise<{ quantity: number; adjusted: boolean; reason?: string } | null> {
+  ): Promise<QuantityValidation | null> {
     const instrumentInfo = await this.getInstrumentInfo(symbol);
 
     if (!instrumentInfo) {

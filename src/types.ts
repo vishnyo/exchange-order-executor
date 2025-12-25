@@ -234,3 +234,169 @@ export interface VerifyBybitErrorResponse {
 export type VerifyBybitResponse =
   | VerifyBybitSuccessResponse
   | VerifyBybitErrorResponse;
+
+// Queue Types
+export interface QueuedRequest {
+  resolve: (value: unknown) => void;
+  reject: (error: unknown) => void;
+  handler: () => Promise<unknown>;
+  timestamp: number; // For cleanup
+  status: "pending" | "processing" | "completed" | "failed";
+  orderId?: string; // Order ID if order was placed
+  action?: string; // Order action (buy/sell/close)
+}
+
+// Pending Order Types
+export interface PendingOrder {
+  symbol: string;
+  orderId: string;
+  side: "Buy" | "Sell";
+  timestamp: number;
+}
+
+// Bybit Client Types
+export interface InstrumentInfo {
+  qtyStep?: string;
+  minOrderQty?: string;
+  maxOrderQty?: string;
+  priceFilter?: {
+    minPrice?: string;
+    maxPrice?: string;
+    tickSize?: string; // Price step (priceStep)
+  };
+  tickSize?: string; // Price step (alternative location)
+}
+
+// Validation Types
+export interface ValidationResult {
+  valid: boolean;
+  error?: string;
+}
+
+// Bybit API Response Types
+export interface BybitApiResponse {
+  retCode: number;
+  retMsg: string;
+  result: unknown;
+}
+
+export interface BybitOpenOrdersResponse {
+  retCode: number;
+  retMsg: string;
+  result?: { list?: unknown[] };
+}
+
+export interface BybitErrorResponse {
+  retCode?: number;
+  retMsg?: string;
+  response?: {
+    retCode?: number;
+    retMsg?: string;
+    data?: { retCode?: number; retMsg?: string };
+  };
+  message?: string;
+  body?: { retCode?: number; retMsg?: string };
+  statusCode?: number;
+}
+
+export interface BybitSimpleError {
+  retCode?: number;
+  retMsg?: string;
+  response?: { retCode?: number; retMsg?: string };
+}
+
+export interface BybitOrderError {
+  retCode?: number;
+  retMsg?: string;
+  message?: string;
+}
+
+// Order Status Types
+export interface OrderStatusResponse {
+  success: boolean;
+  filled: boolean;
+  orderStatus?: string;
+  filledPrice?: number;
+  data?: unknown;
+}
+
+export interface OrderData {
+  orderId?: string;
+  orderStatus?: string;
+  avgPrice?: string;
+  price?: string;
+  leavesQty?: string;
+  cumExecQty?: string;
+  cumExecValue?: string;
+}
+
+export interface HistoricOrderData {
+  orderId?: string;
+  orderStatus?: string;
+  avgPrice?: string;
+  price?: string;
+  cumExecValue?: string;
+  cumExecQty?: string;
+}
+
+// Position Response Types
+export interface PositionsResponse {
+  retCode?: number;
+  retMsg?: string;
+  result?: { list?: Position[] };
+}
+
+// Quantity Validation Types
+export interface QuantityValidation {
+  quantity: number;
+  adjusted: boolean;
+  reason?: string;
+}
+
+// Order Data Types (from submitOrder response)
+export interface SubmitOrderData {
+  orderId?: string;
+  avgPrice?: string;
+  price?: string;
+  orderStatus?: string;
+  cumExecValue?: string;
+  cumExecQty?: string;
+}
+
+// Instrument Data Types (from getInstrumentsInfo response)
+export interface InstrumentData {
+  qtyStep?: string;
+  lotSizeFilter?: {
+    qtyStep?: string;
+    minOrderQty?: string;
+    maxOrderQty?: string;
+  };
+  priceFilter?: {
+    minPrice?: string;
+    maxPrice?: string;
+    tickSize?: string;
+  };
+  tickSize?: string;
+}
+
+// Ticker Data Types (from getTickers response)
+export interface TickerData {
+  lastPrice?: string;
+  markPrice?: string;
+}
+
+// Server Time Response Types (from API response)
+export interface ServerTimeResponse {
+  timeSecond: string;
+  timeNano: string;
+}
+
+// Generic Error Types
+export interface GenericError {
+  message?: string;
+  response?: { data?: unknown };
+}
+
+export interface SimpleError {
+  message?: string;
+}

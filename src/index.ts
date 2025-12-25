@@ -3,12 +3,16 @@ import dotenv from "dotenv";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 // Using official bybit-api SDK (handles authentication automatically)
-import { BybitClientSDK as BybitClient } from "./bybit-client-sdk";
+import { ByBitClient as ByBitClient } from "./bybit-client";
 import { validateWebhook } from "./webhook-validator";
 import type {
   WebhookPayload,
   VerifyBybitSuccessResponse,
   VerifyBybitErrorResponse,
+  PendingOrder,
+  ServerTimeResponse,
+  GenericError,
+  SimpleError,
 } from "./types";
 import { setupSwagger } from "./swagger";
 import { resolve } from "path";
@@ -33,6 +37,7 @@ import {
   ORDER_COMPLETION_CHECK_INTERVAL_MS,
   ORDER_COMPLETION_MAX_WAIT_MS,
 } from "./constants";
+import { queueManager } from "./queue-manager";
 
 // Determine which .env file to load
 // Demo mode: .env.demo
@@ -116,7 +121,7 @@ const apiKey = process.env.BYBIT_API_KEY || "";
 const apiSecret = process.env.BYBIT_API_SECRET || "";
 
 // Initialize Bybit client
-const bybitClient = new BybitClient({
+const bybitClient = new ByBitClient({
   apiKey,
   apiSecret,
   demoTrading: isDemoTrading,
@@ -139,43 +144,15 @@ if (isProduction && !WEBHOOK_SECRET) {
 
 // Request queue per symbol to prevent concurrent processing
 // This ensures only one webhook for a symbol is processed at a time
-interface QueuedRequest {
-  resolve: (value: unknown) => void;
-  reject: (error: unknown) => void;
-  handler: () => Promise<unknown>;
-  timestamp: number; // For cleanup
-}
-
-const symbolQueues: Map<string, QueuedRequest[]> = new Map();
-const symbolLocks: Map<string, boolean> = new Map();
 
 // Track pending orders per symbol (orders that are placed but not yet filled)
-interface PendingOrder {
-  symbol: string;
-  orderId: string;
-  side: "Buy" | "Sell";
-  timestamp: number;
-}
+// Type imported from types.ts
 
 const pendingOrders: Map<string, PendingOrder[]> = new Map();
 
-// Cleanup old queues periodically to prevent memory leaks
+// Cleanup old pending orders periodically
 setInterval(() => {
   const now = Date.now();
-  for (const [symbol, queue] of symbolQueues.entries()) {
-    // Remove requests older than QUEUE_MAX_AGE_MS
-    const filtered = queue.filter(
-      (req) => now - req.timestamp < QUEUE_MAX_AGE_MS
-    );
-    if (filtered.length === 0) {
-      symbolQueues.delete(symbol);
-      symbolLocks.delete(symbol);
-    } else {
-      symbolQueues.set(symbol, filtered);
-    }
-  }
-
-  // Cleanup old pending orders (older than max wait time)
   for (const [symbol, pending] of pendingOrders.entries()) {
     const filtered = pending.filter(
       (order) => now - order.timestamp < ORDER_COMPLETION_MAX_WAIT_MS
@@ -187,77 +164,6 @@ setInterval(() => {
     }
   }
 }, QUEUE_CLEANUP_INTERVAL_MS);
-
-/**
- * Process webhook requests for a symbol sequentially to prevent race conditions
- * @param symbol - Trading symbol
- * @param handler - Async function to execute
- * @returns Promise that resolves when the handler completes
- */
-async function processSymbolRequest<T>(
-  symbol: string,
-  handler: () => Promise<T>
-): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const queue = symbolQueues.get(symbol) || [];
-    symbolQueues.set(symbol, queue);
-
-    const queuedRequest: QueuedRequest = {
-      resolve: resolve as (value: unknown) => void,
-      reject,
-      handler: handler as () => Promise<unknown>,
-      timestamp: Date.now(),
-    };
-
-    queue.push(queuedRequest);
-    processNextInQueue(symbol);
-  });
-}
-
-/**
- * Process the next request in the queue for a symbol
- * @param symbol - Trading symbol
- */
-async function processNextInQueue(symbol: string): Promise<void> {
-  // If already processing, wait
-  if (symbolLocks.get(symbol)) {
-    return;
-  }
-
-  const queue = symbolQueues.get(symbol);
-  if (!queue || queue.length === 0) {
-    return;
-  }
-
-  // Lock this symbol
-  symbolLocks.set(symbol, true);
-  const request = queue.shift()!;
-
-  try {
-    // Add timeout to handler
-    const timeoutPromise = new Promise((_, timeoutReject) => {
-      setTimeout(() => {
-        timeoutReject(
-          new Error(`Request timeout after ${REQUEST_TIMEOUT_MS}ms`)
-        );
-      }, REQUEST_TIMEOUT_MS);
-    });
-
-    const result = await Promise.race([request.handler(), timeoutPromise]);
-    request.resolve(result);
-  } catch (error) {
-    logger.error("Error processing queued request", {
-      symbol,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    request.reject(error);
-  } finally {
-    // Unlock and process next
-    symbolLocks.set(symbol, false);
-    // Process next request in queue
-    setImmediate(() => processNextInQueue(symbol));
-  }
-}
 
 /**
  * Check if there are pending orders for a symbol
@@ -274,7 +180,14 @@ async function checkPendingOrders(
     return false;
   }
 
-  // Check for open orders via Bybit API
+  // Check if we have any pending orders
+  // Note: We don't remove filled orders here - that happens in waitForPendingOrdersCleared
+  // This ensures the next order in queue will see the previous order as pending
+  if (pending.length > 0) {
+    return true;
+  }
+
+  // Also check for open orders via Bybit API (in case we missed tracking some)
   try {
     const openOrdersResult = await bybitClient.getOpenOrders(symbol);
     if (openOrdersResult && openOrdersResult.retCode === 0) {
@@ -289,8 +202,7 @@ async function checkPendingOrders(
     });
   }
 
-  // If we can't check, assume there might be pending orders if we have them tracked
-  return pending.length > 0;
+  return false;
 }
 
 /**
@@ -482,10 +394,7 @@ app.get(
           authenticated: true,
           mode: bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION",
           demoTrading: bybitClient.isDemoTrading(),
-          serverTime: serverTime.result as {
-            timeSecond: string;
-            timeNano: string;
-          },
+          serverTime: serverTime.result as ServerTimeResponse,
           balance: balance.result as { list: Array<Record<string, unknown>> },
         };
         return res.json(response);
@@ -511,7 +420,7 @@ app.get(
         return res.status(401).json(response);
       }
     } catch (error) {
-      const err = error as { message?: string; response?: { data?: unknown } };
+      const err = error as GenericError;
       const response: VerifyBybitErrorResponse = {
         success: false,
         message: "Failed to verify Bybit connection",
@@ -843,7 +752,7 @@ app.post(
         });
       }
     } catch (error) {
-      const err = error as { message?: string };
+      const err = error as SimpleError;
       logWithContext("error", "Error closing position", {
         error: err.message,
         stack: err instanceof Error ? err.stack : undefined,
@@ -1045,7 +954,6 @@ app.post(
       if (symbol.endsWith(".P")) {
         symbol = symbol.replace(/\.P$/, "");
       }
-
       const symbolValidation = validateSymbol(symbol);
       if (!symbolValidation.valid) {
         return res.status(400).json({
@@ -1053,54 +961,84 @@ app.post(
         });
       }
 
-      // Check for pending orders before processing new order
-      // Always check, even for close orders, to ensure previous orders are filled
-      // This ensures close+entry pairs complete before next candle signals
-      const hasPendingOrders = await checkPendingOrders(symbol, action);
-      if (hasPendingOrders) {
-        logWithContext(
-          "info",
-          "Pending orders found, waiting before processing new order",
-          {
-            symbol,
-            action,
-            note: "This ensures previous orders (close/entry) are filled before processing next signal",
-          }
-        );
-
-        // Wait for pending orders to complete (with timeout)
-        const pendingCleared = await waitForPendingOrdersCleared(
-          symbol,
-          PENDING_ORDER_CHECK_TIMEOUT_MS
-        );
-
-        if (!pendingCleared) {
-          logWithContext(
-            "warn",
-            "Timeout waiting for pending orders, proceeding anyway",
-            {
-              symbol,
-              action,
-              timeout: PENDING_ORDER_CHECK_TIMEOUT_MS,
-            }
-          );
-        } else {
-          logWithContext(
-            "info",
-            "Pending orders cleared, proceeding with new order",
-            {
-              symbol,
-              action,
-            }
-          );
-        }
-      }
-
       // Process webhook requests for the same symbol sequentially to prevent race conditions
       // This ensures that if two sell events arrive together, they are processed one at a time
-      const result = await processSymbolRequest(symbol, async () => {
-        return await processWebhookRequest(data, action, symbol);
-      });
+      // The queue system updates status before and after execution
+      const result = await queueManager.processSymbolRequest(
+        symbol,
+        async () => {
+          // Check for pending orders BEFORE processing this order
+          // This ensures the second order only executes if the first one was filled
+          const hasPendingOrders = await checkPendingOrders(symbol, action);
+          if (hasPendingOrders) {
+            logWithContext(
+              "info",
+              "Pending orders found, waiting for them to be filled before processing new order",
+              {
+                symbol,
+                action,
+                note: "Second order will only execute if first order is filled",
+              }
+            );
+
+            // Wait for pending orders to be filled (with timeout)
+            const pendingCleared = await waitForPendingOrdersCleared(
+              symbol,
+              PENDING_ORDER_CHECK_TIMEOUT_MS
+            );
+
+            if (!pendingCleared) {
+              logWithContext(
+                "warn",
+                "Timeout waiting for pending orders to be filled, rejecting new order",
+                {
+                  symbol,
+                  action,
+                  timeout: PENDING_ORDER_CHECK_TIMEOUT_MS,
+                  note: "Previous order not filled within timeout, rejecting new order to prevent duplicate positions",
+                }
+              );
+              return {
+                status: 409,
+                body: {
+                  status: "rejected",
+                  message: "Previous order not filled",
+                  reason: `Previous order for ${symbol} has not been filled within ${PENDING_ORDER_CHECK_TIMEOUT_MS}ms. New order rejected to prevent duplicate positions.`,
+                },
+              };
+            } else {
+              logWithContext(
+                "info",
+                "Pending orders filled, proceeding with new order",
+                {
+                  symbol,
+                  action,
+                }
+              );
+            }
+          }
+
+          // Process the webhook request
+          const webhookResult = await processWebhookRequest(
+            data,
+            action,
+            symbol
+          );
+
+          // Update queue with order ID if order was placed successfully
+          if (webhookResult.body && typeof webhookResult.body === "object") {
+            const body = webhookResult.body as {
+              result?: { orderId?: string };
+            };
+            if (body.result?.orderId) {
+              queueManager.updateOrderId(symbol, action, body.result.orderId);
+            }
+          }
+
+          return webhookResult;
+        },
+        action
+      );
 
       // Send response
       if (result && typeof result === "object" && "status" in result) {
@@ -1113,7 +1051,7 @@ app.post(
         message: "Unexpected response format",
       });
     } catch (error) {
-      const err = error as { message?: string };
+      const err = error as SimpleError;
       logWithContext("error", "Error processing webhook", {
         error: err.message,
         stack: err instanceof Error ? err.stack : undefined,
@@ -1246,6 +1184,65 @@ async function processWebhookRequest(
         takeProfit: data.take_profit,
         limitOrderRetry,
       });
+
+      // Track order IMMEDIATELY after placement (before checking if filled)
+      // This ensures the next order in queue will see it as pending
+      if (result.success && result.orderId) {
+        trackPendingOrder(symbol, result.orderId, "Buy");
+
+        // For Market orders, wait for them to fill before returning
+        // IMPORTANT: Do NOT remove from pending here - let the next order check see it first
+        // This ensures the next order in queue will see it as pending and wait
+        if (WAIT_FOR_ORDER_COMPLETION && orderType === "Market") {
+          // Market orders should fill quickly, check immediately and wait if needed
+          let attempts = 0;
+          const maxAttempts = 10; // Check up to 10 times (10 seconds max)
+          while (attempts < maxAttempts) {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            const orderStatus = await bybitClient.getOrderStatus(
+              result.orderId,
+              symbol
+            );
+            if (orderStatus.filled) {
+              // Don't remove from pending yet - let the next order check see it first
+              // It will be removed when the next order checks for pending orders
+              logWithContext(
+                "info",
+                "Buy order completed (keeping in pending for next order check)",
+                {
+                  symbol,
+                  orderId: result.orderId,
+                  attempts: attempts + 1,
+                  note: "Order will be removed when next order checks for pending orders",
+                }
+              );
+              break;
+            }
+            attempts++;
+          }
+          if (attempts >= maxAttempts) {
+            logWithContext(
+              "warn",
+              "Market order not filled after multiple checks",
+              {
+                symbol,
+                orderId: result.orderId,
+                note: "Order remains tracked as pending",
+              }
+            );
+          }
+        } else if (orderType === "Limit") {
+          // Limit orders - track as pending, will be checked by pending order system
+          logWithContext(
+            "info",
+            "Limit buy order placed, tracking as pending",
+            {
+              symbol,
+              orderId: result.orderId,
+            }
+          );
+        }
+      }
     } else if (action === "sell") {
       // Quantity is required for buy/sell actions
       if (quantity === undefined) {
@@ -1293,46 +1290,75 @@ async function processWebhookRequest(
         limitOrderRetry,
       });
 
-      // Track order if successful
+      // Track order IMMEDIATELY after placement (before checking if filled)
+      // This ensures the next order in queue will see it as pending
       if (result.success && result.orderId) {
         trackPendingOrder(symbol, result.orderId, "Sell");
 
-        // If waiting for order completion, wait for it to be filled
-        if (WAIT_FOR_ORDER_COMPLETION) {
-          if (orderType === "Market") {
-            // Market orders should fill quickly, wait a bit
-            await new Promise((resolve) => setTimeout(resolve, 2000));
+        // For Market orders, wait for them to fill before returning
+        // IMPORTANT: Do NOT remove from pending here - let the next order check see it first
+        // This ensures the next order in queue will see it as pending and wait
+        if (WAIT_FOR_ORDER_COMPLETION && orderType === "Market") {
+          // Market orders should fill quickly, check immediately and wait if needed
+          let attempts = 0;
+          const maxAttempts = 10; // Check up to 10 times (10 seconds max)
+          while (attempts < maxAttempts) {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
             const orderStatus = await bybitClient.getOrderStatus(
               result.orderId,
               symbol
             );
             if (orderStatus.filled) {
-              removePendingOrder(symbol, result.orderId);
-              logWithContext("info", "Sell order completed", {
-                symbol,
-                orderId: result.orderId,
-              });
+              // Don't remove from pending yet - let the next order check see it first
+              // It will be removed when the next order checks for pending orders
+              logWithContext(
+                "info",
+                "Sell order completed (keeping in pending for next order check)",
+                {
+                  symbol,
+                  orderId: result.orderId,
+                  attempts: attempts + 1,
+                  note: "Order will be removed when next order checks for pending orders",
+                }
+              );
+              break;
             }
-          } else {
-            // Limit orders - track as pending, will be checked by pending order system
+            attempts++;
+          }
+          if (attempts >= maxAttempts) {
             logWithContext(
-              "info",
-              "Limit sell order placed, tracking as pending",
+              "warn",
+              "Market order not filled after multiple checks",
               {
                 symbol,
                 orderId: result.orderId,
+                note: "Order remains tracked as pending",
               }
             );
           }
+        } else if (orderType === "Limit") {
+          // Limit orders - track as pending, will be checked by pending order system
+          logWithContext(
+            "info",
+            "Limit sell order placed, tracking as pending",
+            {
+              symbol,
+              orderId: result.orderId,
+            }
+          );
         }
       }
     } else if (action === "close") {
       result = await bybitClient.closePosition(symbol);
 
-      // Track close order if successful
+      // Track close order IMMEDIATELY after placement (before checking if filled)
+      // This ensures the next order in queue will see it as pending
       if (result.success && result.orderId) {
         trackPendingOrder(symbol, result.orderId, "Sell"); // Close uses opposite side
+      }
 
+      // Track close order if successful (for completion checking)
+      if (result.success && result.orderId) {
         // Wait for close order to complete
         if (WAIT_FOR_ORDER_COMPLETION) {
           await new Promise((resolve) => setTimeout(resolve, 2000));

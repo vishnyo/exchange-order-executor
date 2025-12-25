@@ -38,6 +38,9 @@ export const QUEUE_MAX_AGE_MS = 10 * 60 * 1000; // 10 minutes
 // Pending order check timeout
 export const PENDING_ORDER_CHECK_TIMEOUT_MS = 30000; // 30 seconds - max time to wait for pending order check
 
+// Duplicate webhook detection
+export const DUPLICATE_WEBHOOK_WINDOW_MS = 5000; // 5 seconds - ignore identical webhook payloads within this window
+
 // Order completion tracking
 export const WAIT_FOR_ORDER_COMPLETION = true; // Wait for order to be filled before processing next
 export const ORDER_COMPLETION_CHECK_INTERVAL_MS = 1000; // Check every 1 second
