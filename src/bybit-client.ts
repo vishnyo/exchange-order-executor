@@ -21,6 +21,7 @@ import type {
   ServerTimeResponse,
   SimpleError,
 } from "./types";
+import { OrderType, OrderSide, TradingMode } from "./types";
 import {
   DEFAULT_RETRY_DELAY_MS,
   DEFAULT_PRICE_OFFSET,
@@ -55,7 +56,7 @@ export class ByBitClient {
         : "https://api.bybit.com";
 
       logWithContext("debug", "BybitClientSDK initialized", {
-        mode: this.demoTrading ? "DEMO_TRADING" : "PRODUCTION",
+        mode: this.demoTrading ? TradingMode.Demo : TradingMode.Production,
         demoTrading: this.demoTrading,
         expectedBaseUrl,
         apiKeyLength: config.apiKey?.length || 0,
@@ -198,7 +199,7 @@ export class ByBitClient {
   async placeOrder(params: PlaceOrderParams): Promise<OrderResult> {
     // If it's a Limit order with retry enabled, use the retry logic
     if (
-      params.orderType === "Limit" &&
+      params.orderType === OrderType.Limit &&
       params.limitOrderRetry?.enabled !== false
     ) {
       return await this.placeLimitOrderWithRetry(params);
@@ -260,7 +261,7 @@ export class ByBitClient {
         // For Limit orders, don't trust the immediate orderStatus from submitOrder
         // Bybit may return "Filled" status immediately even though the order is still pending
         // Only Market orders can be immediately filled, or Limit orders with actual execution data
-        const isMarketOrder = params.orderType === "Market";
+        const isMarketOrder = params.orderType === OrderType.Market;
         const immediateStatus = orderData.orderStatus || "";
 
         // Check if we have actual execution data (proves the order was filled)
@@ -395,7 +396,8 @@ export class ByBitClient {
       }
 
       // Close position by placing opposite order
-      const closeSide: "Buy" | "Sell" = side === "Buy" ? "Sell" : "Buy";
+      const closeSide: OrderSide =
+        side === OrderSide.Buy ? OrderSide.Sell : OrderSide.Buy;
 
       logWithContext("info", "Closing position", {
         symbol,
@@ -406,7 +408,7 @@ export class ByBitClient {
       return await this.placeOrder({
         symbol,
         side: closeSide,
-        orderType: "Market",
+        orderType: OrderType.Market,
         quantity: size,
       });
     } catch (error) {
@@ -741,7 +743,7 @@ export class ByBitClient {
   async placeLimitOrderWithRetry(
     params: PlaceOrderParams
   ): Promise<OrderResult> {
-    if (params.orderType !== "Limit") {
+    if (params.orderType !== OrderType.Limit) {
       return {
         success: false,
         error: "placeLimitOrderWithRetry only works with Limit orders",
@@ -899,7 +901,7 @@ export class ByBitClient {
     // priceOffset is a percentage (e.g., 0.0001 = 0.01%, 0.01 = 1%)
     const offsetAmount = currentPrice * priceOffset;
     let newPrice: number;
-    if (params.side === "Buy") {
+    if (params.side === OrderSide.Buy) {
       newPrice = currentPrice + offsetAmount;
     } else {
       newPrice = currentPrice - offsetAmount;

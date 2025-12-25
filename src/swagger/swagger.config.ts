@@ -1,13 +1,14 @@
 import swaggerJsdoc from "swagger-jsdoc";
+import { TradingMode } from "../types";
 
 // Function to get swagger definition with current environment
 export function getSwaggerDefinition() {
   // Determine current environment (read after dotenv.config() has run)
   const isDemoTrading = process.env.BYBIT_DEMO_TRADING === "true";
-  const environment = isDemoTrading ? "DEMO_TRADING" : "PRODUCTION";
+  const environment = isDemoTrading ? TradingMode.Demo : TradingMode.Production;
 
   const environmentDescription =
-    environment === "DEMO_TRADING" ? "Bybit Demo Trading" : "Bybit Mainnet";
+    environment === TradingMode.Demo ? "Bybit Demo Trading" : "Bybit Mainnet";
 
   const swaggerDefinition = {
     openapi: "3.0.0",
@@ -42,7 +43,7 @@ export function getSwaggerDefinition() {
           return serverUrl;
         })(),
         description: `${environment} Server - ${
-          environment === "DEMO_TRADING"
+          environment === TradingMode.Demo
             ? "Demo Trading Mode"
             : "Production Mode"
         }`,
@@ -476,7 +477,7 @@ export function getSwaggerDefinition() {
             },
             mode: {
               type: "string",
-              enum: ["DEMO_TRADING", "PRODUCTION"],
+              enum: [TradingMode.Demo, TradingMode.Production],
               example: "DEMO_TRADING",
             },
             demoTrading: {

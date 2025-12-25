@@ -1,3 +1,32 @@
+// Enums
+export enum OrderType {
+  Market = "Market",
+  Limit = "Limit",
+}
+
+export enum OrderSide {
+  Buy = "Buy",
+  Sell = "Sell",
+}
+
+export enum Action {
+  Buy = "buy",
+  Sell = "sell",
+  Close = "close",
+}
+
+export enum QueueStatus {
+  Pending = "pending",
+  Processing = "processing",
+  Completed = "completed",
+  Failed = "failed",
+}
+
+export enum TradingMode {
+  Demo = "DEMO_TRADING",
+  Production = "PRODUCTION",
+}
+
 // Bybit API Types
 export interface BybitConfig {
   apiKey: string;
@@ -7,8 +36,8 @@ export interface BybitConfig {
 
 export interface PlaceOrderParams {
   symbol: string;
-  side: "Buy" | "Sell";
-  orderType: "Market" | "Limit";
+  side: OrderSide;
+  orderType: OrderType;
   quantity: number;
   price?: number;
   stopLoss?: number;
@@ -40,7 +69,7 @@ export interface OrderResult {
 
 export interface Position {
   symbol: string;
-  side: "Buy" | "Sell";
+  side: OrderSide;
   size: string;
   positionValue?: string;
   entryPrice?: string;
@@ -127,10 +156,10 @@ export interface TradingViewPlaceholders {
 // Webhook Types
 export interface WebhookPayload extends Partial<TradingViewPlaceholders> {
   // Standard format fields
-  action?: string; // "buy", "sell", or "close"
+  action?: Action | string; // "buy", "sell", or "close" (string for backward compatibility)
   symbol?: string; // Trading pair symbol (e.g., "BTCUSDT", "ETHUSDT")
   quantity?: number; // Order quantity (standard format)
-  order_type?: "Market" | "Limit"; // Order type
+  order_type?: OrderType | string; // Order type (string for backward compatibility)
   price?: number; // Limit price (optional, required for Limit orders)
   stop_loss?: number; // Stop loss price
   take_profit?: number; // Take profit price
@@ -206,7 +235,7 @@ export interface VerifyBybitSuccessResponse {
   message: string;
   connected: true;
   authenticated: true;
-  mode: "DEMO_TRADING" | "PRODUCTION";
+  mode: TradingMode;
   demoTrading: boolean;
   serverTime: ServerTime;
   balance: WalletBalanceResult;
@@ -217,7 +246,7 @@ export interface VerifyBybitErrorResponse {
   message: string;
   connected: boolean;
   authenticated: false;
-  mode: "DEMO_TRADING" | "PRODUCTION";
+  mode: TradingMode;
   demoTrading: boolean;
   error: string;
   troubleshooting?: {
@@ -241,7 +270,7 @@ export interface QueuedRequest {
   reject: (error: unknown) => void;
   handler: () => Promise<unknown>;
   timestamp: number; // For cleanup
-  status: "pending" | "processing" | "completed" | "failed";
+  status: QueueStatus;
   orderId?: string; // Order ID if order was placed
   action?: string; // Order action (buy/sell/close)
 }
@@ -250,7 +279,7 @@ export interface QueuedRequest {
 export interface PendingOrder {
   symbol: string;
   orderId: string;
-  side: "Buy" | "Sell";
+  side: OrderSide;
   timestamp: number;
 }
 

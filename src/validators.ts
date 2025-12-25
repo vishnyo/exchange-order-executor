@@ -8,6 +8,7 @@ import {
   MAX_PRICE,
 } from "./constants";
 import type { ValidationResult } from "./types";
+import { Action, OrderType } from "./types";
 
 /**
  * Validate and normalize trading symbol
@@ -118,7 +119,7 @@ export function validateAction(action: string | undefined): ValidationResult {
   }
 
   const normalized = action.toLowerCase();
-  const validActions = ["buy", "sell", "close"];
+  const validActions = [Action.Buy, Action.Sell, Action.Close] as string[];
 
   if (!validActions.includes(normalized)) {
     return {
@@ -141,7 +142,10 @@ export function validateOrderType(
   }
 
   const normalized = orderType.toLowerCase();
-  const validTypes = ["market", "limit"];
+  const validTypes = [
+    OrderType.Market.toLowerCase(),
+    OrderType.Limit.toLowerCase(),
+  ];
 
   if (!validTypes.includes(normalized)) {
     return {

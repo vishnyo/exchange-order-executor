@@ -14,6 +14,7 @@ import type {
   GenericError,
   SimpleError,
 } from "./types";
+import { OrderType, OrderSide, Action, TradingMode } from "./types";
 import { setupSwagger } from "./swagger";
 import { resolve } from "path";
 import { logger, logWithContext } from "./logger";
@@ -276,7 +277,7 @@ async function waitForPendingOrdersCleared(
 function trackPendingOrder(
   symbol: string,
   orderId: string,
-  side: "Buy" | "Sell"
+  side: OrderSide
 ): void {
   const pending = pendingOrders.get(symbol) || [];
   pending.push({
@@ -321,7 +322,9 @@ app.get("/health", generalRateLimiter, (req: Request, res: Response) => {
   res.json({
     status: "healthy",
     service: "tradingview-bybit-bot",
-    mode: bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION",
+    mode: bybitClient.isDemoTrading()
+      ? TradingMode.Demo
+      : TradingMode.Production,
     demoTrading: bybitClient.isDemoTrading(),
   });
 });
@@ -357,7 +360,7 @@ app.get(
           message: "Bybit API credentials not configured",
           connected: false,
           authenticated: false,
-          mode: isDemoTrading ? "DEMO_TRADING" : "PRODUCTION",
+          mode: isDemoTrading ? TradingMode.Demo : TradingMode.Production,
           demoTrading: isDemoTrading,
           error: `Please set BYBIT_API_KEY and BYBIT_API_SECRET in your ${ENV_FILE} file`,
           envFile: ENV_FILE,
@@ -375,7 +378,9 @@ app.get(
           message: "Failed to connect to Bybit API",
           connected: false,
           authenticated: false,
-          mode: bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION",
+          mode: bybitClient.isDemoTrading()
+            ? TradingMode.Demo
+            : TradingMode.Production,
           demoTrading: bybitClient.isDemoTrading(),
           error: serverTime.retMsg || "Connection failed",
         };
@@ -392,7 +397,9 @@ app.get(
           message: "Bybit connection verified",
           connected: true,
           authenticated: true,
-          mode: bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION",
+          mode: bybitClient.isDemoTrading()
+            ? TradingMode.Demo
+            : TradingMode.Production,
           demoTrading: bybitClient.isDemoTrading(),
           serverTime: serverTime.result as ServerTimeResponse,
           balance: balance.result as { list: Array<Record<string, unknown>> },
@@ -404,7 +411,9 @@ app.get(
           message: "Bybit authentication failed",
           connected: true,
           authenticated: false,
-          mode: bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION",
+          mode: bybitClient.isDemoTrading()
+            ? TradingMode.Demo
+            : TradingMode.Production,
           demoTrading: bybitClient.isDemoTrading(),
           error: balance.retMsg || "Authentication failed",
           troubleshooting: {
@@ -426,7 +435,9 @@ app.get(
         message: "Failed to verify Bybit connection",
         connected: false,
         authenticated: false,
-        mode: bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION",
+        mode: bybitClient.isDemoTrading()
+          ? TradingMode.Demo
+          : TradingMode.Production,
         demoTrading: bybitClient.isDemoTrading(),
         error: err.message || "Unknown error",
         details: err.response?.data || error,
@@ -441,7 +452,7 @@ app.get(
  * Validates input and executes the order
  */
 async function executeTradeOrder(
-  side: "Buy" | "Sell",
+  side: OrderSide,
   req: Request,
   res: Response
 ): Promise<Response> {
@@ -474,7 +485,7 @@ async function executeTradeOrder(
       typeof quantity === "string" ? parseFloat(quantity) : quantity;
 
     // Validate order type
-    const rawOrderType = order_type || "Market";
+    const rawOrderType = order_type || OrderType.Market;
     const orderTypeValidation = validateOrderType(rawOrderType);
     if (!orderTypeValidation.valid) {
       return res.status(400).json({
@@ -487,10 +498,12 @@ async function executeTradeOrder(
     // Normalize order type to ensure consistent capitalization
     // Validator accepts lowercase, but we need capitalized for comparisons
     const orderType =
-      rawOrderType.toLowerCase() === "limit" ? "Limit" : "Market";
+      rawOrderType.toLowerCase() === "limit"
+        ? OrderType.Limit
+        : OrderType.Market;
 
     // Validate price for Limit orders
-    if (orderType === "Limit") {
+    if (orderType === OrderType.Limit) {
       const priceValidation = validatePrice(price);
       if (!priceValidation.valid) {
         return res.status(400).json({
@@ -533,7 +546,7 @@ async function executeTradeOrder(
       side,
       orderType,
       quantity: numQuantity,
-      price: orderType === "Limit" ? numPrice : undefined,
+      price: orderType === OrderType.Limit ? numPrice : undefined,
       stopLoss: stop_loss,
       takeProfit: take_profit,
       limitOrderRetry,
@@ -616,7 +629,7 @@ async function executeTradeOrder(
  *         description: Trade execution failed
  */
 app.post("/trade/buy", generalRateLimiter, (req: Request, res: Response) => {
-  return executeTradeOrder("Buy", req, res);
+  return executeTradeOrder(OrderSide.Buy, req, res);
 });
 
 /**
@@ -661,7 +674,7 @@ app.post("/trade/buy", generalRateLimiter, (req: Request, res: Response) => {
  *         description: Trade execution failed
  */
 app.post("/trade/sell", generalRateLimiter, (req: Request, res: Response) => {
-  return executeTradeOrder("Sell", req, res);
+  return executeTradeOrder(OrderSide.Sell, req, res);
 });
 
 /**
@@ -1094,10 +1107,13 @@ async function processWebhookRequest(
 
     // If price is provided, it's a Limit order, otherwise Market
     // Normalize order_type to ensure consistent capitalization
-    const rawOrderType = data.order_type || "Market";
+    const rawOrderType = data.order_type || OrderType.Market;
     const normalizedOrderType =
-      rawOrderType.toLowerCase() === "limit" ? "Limit" : "Market";
-    const orderType = data.price !== undefined ? "Limit" : normalizedOrderType;
+      rawOrderType.toLowerCase() === "limit"
+        ? OrderType.Limit
+        : OrderType.Market;
+    const orderType =
+      data.price !== undefined ? OrderType.Limit : normalizedOrderType;
     const price =
       data.price !== undefined
         ? typeof data.price === "string"
@@ -1106,7 +1122,7 @@ async function processWebhookRequest(
         : undefined;
 
     // Validate quantity for buy/sell actions
-    if (action !== "close" && quantity !== undefined) {
+    if (action !== Action.Close && quantity !== undefined) {
       const quantityValidation = validateQuantity(quantity);
       if (!quantityValidation.valid) {
         logWithContext("warn", "Invalid quantity in webhook", {
@@ -1146,7 +1162,7 @@ async function processWebhookRequest(
     // Execute trade based on action
     let result;
 
-    if (action === "buy") {
+    if (action === Action.Buy) {
       // Quantity is required for buy/sell actions
       if (quantity === undefined) {
         logWithContext("warn", "Missing quantity for buy action", { symbol });
@@ -1184,10 +1200,10 @@ async function processWebhookRequest(
 
       result = await bybitClient.placeOrder({
         symbol,
-        side: "Buy",
+        side: OrderSide.Buy,
         orderType,
         quantity,
-        price: orderType === "Limit" ? price : undefined,
+        price: orderType === OrderType.Limit ? price : undefined,
         stopLoss: data.stop_loss,
         takeProfit: data.take_profit,
         limitOrderRetry,
@@ -1196,7 +1212,7 @@ async function processWebhookRequest(
       // Track order IMMEDIATELY after placement (before checking if filled)
       // This ensures the next order in queue will see it as pending
       if (result.success && result.orderId) {
-        trackPendingOrder(symbol, result.orderId, "Buy");
+        trackPendingOrder(symbol, result.orderId, OrderSide.Buy);
 
         // For Market orders, wait for them to fill before returning
         // IMPORTANT: Do NOT remove from pending here - let the next order check see it first
@@ -1239,7 +1255,7 @@ async function processWebhookRequest(
               }
             );
           }
-        } else if (orderType === "Limit") {
+        } else if (orderType === OrderType.Limit) {
           // Limit orders - track as pending, will be checked by pending order system
           logWithContext(
             "info",
@@ -1251,7 +1267,7 @@ async function processWebhookRequest(
           );
         }
       }
-    } else if (action === "sell") {
+    } else if (action === Action.Sell) {
       // Quantity is required for buy/sell actions
       if (quantity === undefined) {
         logWithContext("warn", "Missing quantity for sell action", { symbol });
@@ -1264,7 +1280,7 @@ async function processWebhookRequest(
         };
       }
       // Validate price for Limit orders
-      if (orderType === "Limit" && price === undefined) {
+      if (orderType === OrderType.Limit && price === undefined) {
         return {
           status: 400,
           body: {
@@ -1289,10 +1305,10 @@ async function processWebhookRequest(
 
       result = await bybitClient.placeOrder({
         symbol,
-        side: "Sell",
+        side: OrderSide.Sell,
         orderType,
         quantity,
-        price: orderType === "Limit" ? price : undefined,
+        price: orderType === OrderType.Limit ? price : undefined,
         stopLoss: data.stop_loss,
         takeProfit: data.take_profit,
         limitOrderRetry,
@@ -1301,12 +1317,12 @@ async function processWebhookRequest(
       // Track order IMMEDIATELY after placement (before checking if filled)
       // This ensures the next order in queue will see it as pending
       if (result.success && result.orderId) {
-        trackPendingOrder(symbol, result.orderId, "Sell");
+        trackPendingOrder(symbol, result.orderId, OrderSide.Sell);
 
         // For Market orders, wait for them to fill before returning
         // IMPORTANT: Do NOT remove from pending here - let the next order check see it first
         // This ensures the next order in queue will see it as pending and wait
-        if (WAIT_FOR_ORDER_COMPLETION && orderType === "Market") {
+        if (WAIT_FOR_ORDER_COMPLETION && orderType === OrderType.Market) {
           // Market orders should fill quickly, check immediately and wait if needed
           let attempts = 0;
           const maxAttempts = 10; // Check up to 10 times (10 seconds max)
@@ -1344,7 +1360,7 @@ async function processWebhookRequest(
               }
             );
           }
-        } else if (orderType === "Limit") {
+        } else if (orderType === OrderType.Limit) {
           // Limit orders - track as pending, will be checked by pending order system
           logWithContext(
             "info",
@@ -1362,7 +1378,7 @@ async function processWebhookRequest(
       // Track close order IMMEDIATELY after placement (before checking if filled)
       // This ensures the next order in queue will see it as pending
       if (result.success && result.orderId) {
-        trackPendingOrder(symbol, result.orderId, "Sell"); // Close uses opposite side
+        trackPendingOrder(symbol, result.orderId, OrderSide.Sell); // Close uses opposite side
 
         // Close orders are always Market orders (closePosition() always uses Market order type)
         // Structure matches Buy/Sell Market order handling for consistency
@@ -1477,7 +1493,9 @@ app.listen(PORT, () => {
 
   logger.info("TradingView-Bybit Bot started", {
     port: PORT,
-    mode: bybitClient.isDemoTrading() ? "DEMO_TRADING" : "PRODUCTION",
+    mode: bybitClient.isDemoTrading()
+      ? TradingMode.Demo
+      : TradingMode.Production,
     webhookEndpoint: `${serverUrl}/webhook`,
     swaggerUI: `${serverUrl}/api-docs`,
     hasWebhookSecret: !!WEBHOOK_SECRET,

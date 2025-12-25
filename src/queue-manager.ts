@@ -10,6 +10,7 @@ import {
   QUEUE_MAX_AGE_MS,
 } from "./constants";
 import type { QueuedRequest } from "./types";
+import { QueueStatus } from "./types";
 
 /**
  * Queue Manager class for managing symbol-specific request queues
@@ -66,7 +67,7 @@ export class QueueManager {
         reject,
         handler: handler as () => Promise<unknown>,
         timestamp: Date.now(),
-        status: "pending",
+        status: QueueStatus.Pending,
         action,
       };
 
@@ -75,7 +76,7 @@ export class QueueManager {
         symbol,
         action,
         queuePosition: queue.length,
-        status: "pending",
+        status: QueueStatus.Pending,
       });
       this.processNextInQueue(symbol);
     });
@@ -97,7 +98,9 @@ export class QueueManager {
     }
 
     // Find the first pending request
-    const pendingIndex = queue.findIndex((req) => req.status === "pending");
+    const pendingIndex = queue.findIndex(
+      (req) => req.status === QueueStatus.Pending
+    );
     if (pendingIndex === -1) {
       // No pending requests, clean up completed/failed ones
       const now = Date.now();
@@ -116,13 +119,13 @@ export class QueueManager {
     const request = queue[pendingIndex];
 
     // Update queue: Mark as processing BEFORE execution
-    request.status = "processing";
+    request.status = QueueStatus.Processing;
     logWithContext("info", "Order execution started", {
       symbol,
       action: request.action,
       queuePosition: pendingIndex + 1,
       totalInQueue: queue.length,
-      status: "processing",
+      status: QueueStatus.Processing,
     });
 
     try {
@@ -138,23 +141,23 @@ export class QueueManager {
       const result = await Promise.race([request.handler(), timeoutPromise]);
 
       // Update queue: Mark as completed AFTER execution
-      request.status = "completed";
+      request.status = QueueStatus.Completed;
       logWithContext("info", "Order execution completed", {
         symbol,
         action: request.action,
         orderId: request.orderId,
-        status: "completed",
+        status: QueueStatus.Completed,
       });
 
       request.resolve(result);
     } catch (error) {
       // Update queue: Mark as failed AFTER execution error
-      request.status = "failed";
+      request.status = QueueStatus.Failed;
       logger.error("Error processing queued request", {
         symbol,
         action: request.action,
         error: error instanceof Error ? error.message : String(error),
-        status: "failed",
+        status: QueueStatus.Failed,
       });
       request.reject(error);
     } finally {
@@ -174,7 +177,7 @@ export class QueueManager {
   updateOrderId(symbol: string, action: string, orderId: string): void {
     const queue = this.symbolQueues.get(symbol) || [];
     const currentRequest = queue.find(
-      (req) => req.status === "processing" && req.action === action
+      (req) => req.status === QueueStatus.Processing && req.action === action
     );
     if (currentRequest) {
       currentRequest.orderId = orderId;
@@ -201,10 +204,12 @@ export class QueueManager {
     const queue = this.symbolQueues.get(symbol) || [];
     return {
       total: queue.length,
-      pending: queue.filter((req) => req.status === "pending").length,
-      processing: queue.filter((req) => req.status === "processing").length,
-      completed: queue.filter((req) => req.status === "completed").length,
-      failed: queue.filter((req) => req.status === "failed").length,
+      pending: queue.filter((req) => req.status === QueueStatus.Pending).length,
+      processing: queue.filter((req) => req.status === QueueStatus.Processing)
+        .length,
+      completed: queue.filter((req) => req.status === QueueStatus.Completed)
+        .length,
+      failed: queue.filter((req) => req.status === QueueStatus.Failed).length,
     };
   }
 }

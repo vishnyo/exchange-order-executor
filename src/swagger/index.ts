@@ -1,10 +1,11 @@
 import { Express } from "express";
 import swaggerUi from "swagger-ui-express";
 import { getSwaggerDefinition } from "./swagger.config";
+import { TradingMode } from "../types";
 
 export function setupSwagger(app: Express): void {
   const isDemoTrading = process.env.BYBIT_DEMO_TRADING === "true";
-  const environment = isDemoTrading ? "DEMO_TRADING" : "PRODUCTION";
+  const environment = isDemoTrading ? TradingMode.Demo : TradingMode.Production;
   
   // Get swagger spec with current environment
   const swaggerSpec = getSwaggerDefinition();
