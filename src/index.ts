@@ -659,7 +659,7 @@ async function processWebhookRequest(
           );
         }
       }
-    } else if (action === "close") {
+    } else if (action === Action.Close) {
       result = await closePositionRequest(requestServiceConfig, symbol);
 
       // Register webhook as processed after successful order placement

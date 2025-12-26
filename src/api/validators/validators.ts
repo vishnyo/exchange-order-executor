@@ -111,6 +111,40 @@ export function validatePrice(
 }
 
 /**
+ * Normalize action from lowercase string to Action enum
+ * Accepts: "buy", "sell", "close", "Buy", "Sell", "close"
+ * Returns: Action.Buy, Action.Sell, Action.Close
+ */
+export function normalizeAction(action?: string | Action): Action | null {
+  if (!action) {
+    return null;
+  }
+
+  // If already an Action enum value, return as is
+  if (
+    action === Action.Buy ||
+    action === Action.Sell ||
+    action === Action.Close
+  ) {
+    return action;
+  }
+
+  // Normalize lowercase input
+  const normalized = String(action).toLowerCase();
+
+  switch (normalized) {
+    case "buy":
+      return Action.Buy;
+    case "sell":
+      return Action.Sell;
+    case "close":
+      return Action.Close;
+    default:
+      return null;
+  }
+}
+
+/**
  * Validate action/side
  */
 export function validateAction(action?: string): ValidationResult {
@@ -118,12 +152,11 @@ export function validateAction(action?: string): ValidationResult {
     return { valid: false, error: "Action is required" };
   }
 
-  const validActions = [Action.Buy, Action.Sell, Action.Close];
-
-  if (!validActions.includes(action as unknown as Action)) {
+  const normalized = normalizeAction(action);
+  if (!normalized) {
     return {
       valid: false,
-      error: `Action must be one of: ${validActions.join(", ")}`,
+      error: `Action must be one of: ${Action.Buy}, ${Action.Sell}, ${Action.Close}`,
     };
   }
 

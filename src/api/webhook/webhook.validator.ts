@@ -2,6 +2,7 @@ import { Request } from "express";
 import type { WebhookPayload } from "../../core/types";
 import {
   validateAction,
+  normalizeAction,
   validateSymbol,
   validateQuantity,
   validatePrice,
@@ -83,9 +84,8 @@ export function validateWebhook(req: Request): WebhookValidationResult {
   }
 
   // 3. Validate and normalize action
-
-  const actionValidation = validateAction(data?.action);
-  if (!actionValidation.valid) {
+  const normalizedAction = normalizeAction(data?.action);
+  if (!normalizedAction) {
     return {
       valid: false,
       webhookValidationError: WebhookValidationError.INVALID_ACTION,
@@ -107,7 +107,7 @@ export function validateWebhook(req: Request): WebhookValidationResult {
 
   // 5. Validate quantity (required for buy/sell, not for close)
   let quantity: number | undefined;
-  if (req.body.action === Action.Buy || req.body.action === Action.Sell) {
+  if (normalizedAction === Action.Buy || normalizedAction === Action.Sell) {
     const rawQuantity =
       data.quantity !== undefined
         ? typeof data.quantity === "string"
@@ -126,7 +126,7 @@ export function validateWebhook(req: Request): WebhookValidationResult {
   }
 
   // 6. Validate and normalize order type
-  const orderTypeValidation = validateOrderType(req.body.orderType);
+  const orderTypeValidation = validateOrderType(data.orderType);
   if (!orderTypeValidation.valid) {
     return {
       valid: false,
@@ -134,9 +134,15 @@ export function validateWebhook(req: Request): WebhookValidationResult {
     };
   }
 
+  // Normalize orderType to OrderType enum
+  const normalizedOrderType =
+    data.orderType?.toLowerCase() === "limit"
+      ? OrderType.Limit
+      : OrderType.Market;
+
   // 7. Validate price (required for Limit orders)
   let price: number | undefined;
-  if (req.body.orderType === OrderType.Limit) {
+  if (normalizedOrderType === OrderType.Limit) {
     const rawPrice =
       data.price !== undefined
         ? typeof data.price === "string"
@@ -161,16 +167,10 @@ export function validateWebhook(req: Request): WebhookValidationResult {
     price = rawPrice;
   }
 
-  // Normalize orderType to OrderType enum
-  const normalizedOrderType =
-    req.body.orderType?.toLowerCase() === "limit"
-      ? OrderType.Limit
-      : OrderType.Market;
-
   return {
     valid: true,
     normalizedData: {
-      action: req.body.action,
+      action: normalizedAction,
       symbol,
       quantity,
       price,
