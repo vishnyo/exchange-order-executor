@@ -171,9 +171,9 @@ export type {
   VerifyBybitSuccessResponse,
   VerifyBybitErrorResponse,
   VerifyBybitResponse,
-} from "./bybit-client/types";
-export type { QuantityValidation } from "./order-service/types";
-export type { RequestServiceConfig } from "./request-service/types";
-export type { QueuedRequest } from "./queue-manager/types";
-export type { ValidationResult } from "./validators/types";
-export { LogLevel } from "./logger/types";
+} from "../clients/bybit-rest/bybit.types";
+export type { QuantityValidation } from "../services/order/order.types";
+export type { RequestServiceConfig } from "../services/request/request.types";
+export type { QueuedRequest } from "../services/queue/queue.types";
+export type { ValidationResult } from "../api/validators/validators.types";
+export { LogLevel } from "../infrastructure/logger/logger.types";

@@ -3,7 +3,7 @@
  * Handles sequential processing of orders per symbol with status tracking
  */
 
-import { logger, logWithContext } from "../logger/logger";
+import { logger, logWithContext } from "../../infrastructure/logger/logger";
 import {
   REQUEST_TIMEOUT_MS,
   QUEUE_CLEANUP_INTERVAL_MS,
@@ -11,21 +11,19 @@ import {
   ORDER_COMPLETION_CHECK_INTERVAL_MS,
   ORDER_COMPLETION_MAX_WAIT_MS,
   BYBIT_SUCCESS_CODE,
-} from "../constants";
-import type { QueuedRequest } from "./types";
-import { QueueStatus, OrderSide, OrderType } from "../types";
-import type { PlaceOrderParams, OrderResult } from "../types";
-import { LogLevel } from "../logger/types";
-import type { OrderStatusResponse } from "../bybit-client/types";
-import type {
-  WebSocketService,
-  OrderUpdateEvent,
-} from "../websocket/websocket-service";
-import {
   DEFAULT_RETRY_DELAY_MS,
   DEFAULT_PRICE_OFFSET,
   MAX_RETRY_ATTEMPTS,
-} from "../constants";
+} from "../../core/constants";
+import type { QueuedRequest } from "./queue.types";
+import { QueueStatus, OrderSide, OrderType } from "../../core/types";
+import type { PlaceOrderParams, OrderResult } from "../../core/types";
+import { LogLevel } from "../../infrastructure/logger/logger.types";
+import type { OrderStatusResponse } from "../../clients/bybit-rest/bybit.types";
+import type {
+  WebSocketService,
+  OrderUpdateEvent,
+} from "../../clients/bybit-websocket/bybit.websocket.client";
 
 /**
  * Queue Manager class for managing symbol-specific request queues

@@ -1,6 +1,6 @@
-// Queue Manager Types
-import type { QueueStatus, OrderSide } from "../types";
-import type { PlaceOrderParams } from "../types";
+// Queue Service Types
+import type { QueueStatus, OrderSide } from "../../core/types";
+import type { PlaceOrderParams } from "../../core/types";
 
 export interface QueuedRequest {
   resolve: (value: unknown) => void;

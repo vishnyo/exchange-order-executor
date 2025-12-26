@@ -8,10 +8,10 @@ import type {
   PlaceOrderParams,
   OrderResult,
   OrderStatusResponse,
-} from "../types";
-import type { RequestServiceConfig } from "./types";
-import { LogLevel } from "../logger/types";
-import { logWithContext } from "../logger/logger";
+} from "../../core/types";
+import type { RequestServiceConfig } from "./request.types";
+import { LogLevel } from "../../infrastructure/logger/logger.types";
+import { logWithContext } from "../../infrastructure/logger/logger";
 
 /**
  * Place an order request

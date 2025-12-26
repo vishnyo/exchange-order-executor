@@ -4,11 +4,11 @@
  */
 
 import { WebsocketClient } from "bybit-api";
-import type { BybitConfig } from "../bybit-client/types";
-import { LogLevel } from "../logger/types";
-import { logWithContext } from "../logger/logger";
-import { TradingMode } from "../types";
-import { BYBIT_CATEGORY_LINEAR } from "../constants";
+import type { BybitConfig } from "../bybit-rest/bybit.types";
+import { LogLevel } from "../../infrastructure/logger/logger.types";
+import { logWithContext } from "../../infrastructure/logger/logger";
+import { TradingMode } from "../../core/types";
+import { BYBIT_CATEGORY_LINEAR } from "../../core/constants";
 
 export interface OrderUpdateEvent {
   orderId: string;

@@ -15,20 +15,20 @@ import type {
   TickerData,
   SimpleError,
   InstrumentInfo,
-} from "./types";
-import type { PlaceOrderParams, OrderResult } from "../types";
-import { OrderType, OrderSide, TradingMode, OrderStatus } from "../types";
-import { LogLevel } from "../logger/types";
+} from "./bybit.types";
+import type { PlaceOrderParams, OrderResult } from "../../core/types";
+import { OrderType, OrderSide, TradingMode, OrderStatus } from "../../core/types";
+import { LogLevel } from "../../infrastructure/logger/logger.types";
 import {
   BYBIT_CATEGORY_LINEAR,
   BYBIT_ACCOUNT_TYPE_UNIFIED,
   DEFAULT_ERROR_MESSAGE,
   POSITION_CLOSE_ERROR,
   BYBIT_SUCCESS_CODE,
-} from "../constants";
-import { logger, logWithContext } from "../logger/logger";
+} from "../../core/constants";
+import { logger, logWithContext } from "../../infrastructure/logger/logger";
 
-export class ByBitClient {
+export class BybitClient {
   private client: RestClientV5;
   private demoTrading: boolean;
   private instrumentCache: Map<string, InstrumentInfo> = new Map();

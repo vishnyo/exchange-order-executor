@@ -7,17 +7,17 @@
  * - Limit order retry logic
  */
 
-import type { QuantityValidation, BybitClientInterface } from "./types";
-import type { PlaceOrderParams, OrderResult } from "../types";
-import type { SubmitOrderData, HistoricOrderData } from "../bybit-client/types";
-import { OrderType, OrderSide, OrderStatus } from "../types";
-import { LogLevel } from "../logger/types";
+import type { QuantityValidation, BybitClientInterface } from "./order.types";
+import type { PlaceOrderParams, OrderResult } from "../../core/types";
+import type { SubmitOrderData, HistoricOrderData } from "../../clients/bybit-rest/bybit.types";
+import { OrderType, OrderSide, OrderStatus } from "../../core/types";
+import { LogLevel } from "../../infrastructure/logger/logger.types";
 import {
   DEFAULT_RETRY_DELAY_MS,
   DEFAULT_PRICE_OFFSET,
   MAX_RETRY_ATTEMPTS,
-} from "../constants";
-import { logWithContext } from "../logger/logger";
+} from "../../core/constants";
+import { logWithContext } from "../../infrastructure/logger/logger";
 
 /**
  * Order Service class

@@ -3,27 +3,27 @@ import dotenv from "dotenv";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 // Using official bybit-api SDK (handles authentication automatically)
-import { ByBitClient } from "./bybit-client/bybit-client";
-import { OrderService } from "./order-service/order-service";
-import { WebSocketService } from "./websocket/websocket-service";
+import { BybitClient } from "./clients/bybit-rest/bybit.rest.client";
+import { OrderService } from "./services/order/order.service";
+import { WebSocketService } from "./clients/bybit-websocket/bybit.websocket.client";
 import {
   placeOrderRequest,
   closePositionRequest,
   checkOrderStatusRequest,
-} from "./request-service/request-service";
-import { validateWebhook } from "./webhook-validator";
-import type { WebhookPayload, SimpleError, PlaceOrderParams } from "./types";
-import { OrderType, OrderSide, Action, TradingMode } from "./types";
-import { LogLevel } from "./logger/types";
-import { setupSwagger } from "./swagger";
+} from "./services/request/request.service";
+import { validateWebhook } from "./api/webhook/webhook.validator";
+import type { WebhookPayload, SimpleError, PlaceOrderParams } from "./core/types";
+import { OrderType, OrderSide, Action, TradingMode } from "./core/types";
+import { LogLevel } from "./infrastructure/logger/logger.types";
+import { setupSwagger } from "./api/swagger";
 import { resolve } from "path";
-import { logger, logWithContext } from "./logger/logger";
+import { logger, logWithContext } from "./infrastructure/logger/logger";
 import {
   validateSymbol,
   validateQuantity,
   validatePrice,
   validateAction,
-} from "./validators/validators";
+} from "./api/validators/validators";
 import {
   RATE_LIMIT_WINDOW_MS,
   RATE_LIMIT_MAX_REQUESTS,
@@ -33,8 +33,8 @@ import {
   WAIT_FOR_ORDER_COMPLETION,
   EXPRESS_BODY_PARSER_LIMIT,
   DEFAULT_PORT,
-} from "./constants";
-import { queueManager } from "./queue-manager/queue-manager";
+} from "./core/constants";
+import { queueManager } from "./services/queue/queue.service";
 
 // Determine which .env file to load
 // Demo mode: .env.demo
@@ -131,7 +131,7 @@ const apiKey = process.env.BYBIT_API_KEY || "";
 const apiSecret = process.env.BYBIT_API_SECRET || "";
 
 // Initialize Bybit client
-const bybitClient = new ByBitClient({
+const bybitClient = new BybitClient({
   apiKey,
   apiSecret,
   demoTrading: isDemoTrading,
@@ -203,7 +203,7 @@ const wsService = new WebSocketService({
 queueManager.setWebSocketService(wsService);
 
 // Connect WebSocket (non-blocking)
-wsService.connect().catch((error) => {
+wsService.connect().catch((error: unknown) => {
   logWithContext(
     LogLevel.Warn,
     "WebSocket connection failed, will use REST API polling",

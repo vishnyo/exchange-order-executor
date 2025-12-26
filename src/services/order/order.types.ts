@@ -3,8 +3,8 @@ import type {
   PlaceOrderParams,
   OrderResult,
   OrderStatusResponse,
-} from "../types";
-import type { InstrumentInfo } from "../bybit-client/types";
+} from "../../core/types";
+import type { InstrumentInfo } from "../../clients/bybit-rest/bybit.types";
 
 export interface BybitClientInterface {
   getInstrumentInfo(symbol: string): Promise<InstrumentInfo | null>;

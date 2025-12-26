@@ -1,6 +1,6 @@
 import { Request } from "express";
 import * as crypto from "crypto";
-import { validateWebhook } from "../webhook-validator";
+import { validateWebhook } from "./webhook.validator";
 
 // Mock Express Request
 const createMockRequest = (
