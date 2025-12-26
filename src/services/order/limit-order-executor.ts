@@ -478,7 +478,8 @@ export class LimitOrderExecutor {
           if (
             newState === OrderState.FILLED ||
             newState === OrderState.CANCELED ||
-            newState === OrderState.REJECTED
+            newState === OrderState.REJECTED ||
+            newState === OrderState.FAILED
           ) {
             this.clearOrderTimeout(orderId);
           }
@@ -580,6 +581,13 @@ export class LimitOrderExecutor {
       clearTimeout(timer);
       this.timeoutTimers.delete(orderId);
     }
+  }
+
+  /**
+   * Очистить таймаут по orderId (публичный метод для очистки при удалении ордера)
+   */
+  clearTimeoutForOrder(orderId: string): void {
+    this.clearOrderTimeout(orderId);
   }
 
   /**

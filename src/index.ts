@@ -12,6 +12,7 @@ import {
   orderEventBus,
   OrderLifecycleEvent,
 } from "./services/order/order-events";
+import { orderStateMachine } from "./services/order/order-state-machine";
 import {
   placeOrderRequest,
   closePositionRequest,
@@ -234,8 +235,29 @@ orderEventBus.onAllLifecycleEvents((event, data) => {
   // Update queue manager when orders are filled/canceled
   if (event === OrderLifecycleEvent.ORDER_FILLED) {
     queueManager.markOrderFilled(data.symbol, data.orderId, data.filledPrice);
+    // Очистить таймаут перед удалением из state machine
+    limitOrderExecutor.clearTimeoutForOrder(data.orderId);
+    // Очистить ордер из state machine сразу после заполнения
+    orderStateMachine.removeOrder(data.orderId);
+    if (data.clientOrderId && data.clientOrderId !== data.orderId) {
+      orderStateMachine.removeOrder(data.clientOrderId);
+    }
   } else if (event === OrderLifecycleEvent.ORDER_CANCELED) {
     queueManager.markOrderCanceled(data.symbol, data.orderId);
+    // Очистить таймаут перед удалением из state machine
+    limitOrderExecutor.clearTimeoutForOrder(data.orderId);
+    // Очистить ордер из state machine сразу после отмены
+    orderStateMachine.removeOrder(data.orderId);
+  } else if (event === OrderLifecycleEvent.ORDER_REJECTED) {
+    // Очистить таймаут перед удалением из state machine
+    limitOrderExecutor.clearTimeoutForOrder(data.orderId);
+    // Очистить ордер из state machine сразу после отклонения
+    orderStateMachine.removeOrder(data.orderId);
+  } else if (event === OrderLifecycleEvent.ORDER_FAILED) {
+    // Очистить таймаут перед удалением из state machine
+    limitOrderExecutor.clearTimeoutForOrder(data.orderId);
+    // Очистить ордер из state machine сразу после ошибки
+    orderStateMachine.removeOrder(data.orderId);
   }
 });
 

@@ -8,7 +8,8 @@ export interface QueuedRequest {
   handler: () => Promise<unknown>;
   timestamp: number; // For cleanup
   status: QueueStatus;
-  orderId?: string; // Order ID if order was placed
+  orderId?: string; // Current order ID (updated on retry)
+  orderIds?: string[]; // History of order IDs (for retry tracking)
   action?: string; // Order action (buy/sell/close)
   orderSide?: OrderSide; // Order side (Buy/Sell) - for tracking pending orders
   orderFilled?: boolean; // Whether the order has been filled

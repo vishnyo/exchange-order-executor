@@ -86,7 +86,7 @@ export class QueueManager {
    * Start periodic cleanup and retry tasks
    */
   private startPeriodicTasks(): void {
-    // Cleanup old queues periodically
+    // Cleanup old queues periodically (только для старых completed/failed запросов)
     this.cleanupInterval = setInterval(() => {
       this.processor.cleanupAllOldQueues();
     }, this.config.queueCleanupIntervalMs);
@@ -232,6 +232,7 @@ export class QueueManager {
       (req) => req.status === QueueStatus.Processing && req.action === action,
       (req) => {
         req.orderId = orderId;
+        req.orderIds = [orderId]; // Initialize order IDs history
         req.orderSide = orderSide;
         req.orderFilled = false;
         req.orderParams = orderParams;
@@ -257,9 +258,11 @@ export class QueueManager {
    * @param filledPrice - Optional filled price (from WebSocket avgPrice) to pass to next order
    */
   markOrderFilled(symbol: string, orderId: string, filledPrice?: number): void {
+    // Find request by current orderId or any orderId in history (for retry)
     const updated = this.processor.updateRequest(
       symbol,
-      (req) => req.orderId === orderId,
+      (req) =>
+        req.orderId === orderId || req.orderIds?.includes(orderId) || false,
       (req) => {
         req.orderFilled = true;
       }
@@ -287,9 +290,15 @@ export class QueueManager {
    * Mark an order as canceled
    */
   markOrderCanceled(symbol: string, orderId: string): void {
+    // Find request by current orderId or any orderId in history
+    // BUT: if orderId is in history but not current, it might be from retry - check if retry is in progress
     const updated = this.processor.updateRequest(
       symbol,
-      (req) => req.orderId === orderId,
+      (req) => {
+        // Only mark as canceled if it's the current orderId
+        // If it's an old orderId from retry, ignore (retry handles cancellation)
+        return req.orderId === orderId;
+      },
       (req) => {
         req.orderFilled = true; // Mark as "filled" from queue perspective
       }
@@ -333,7 +342,8 @@ export class QueueManager {
   isOrderFilled(symbol: string, orderId: string): boolean {
     const request = this.processor.findRequest(
       symbol,
-      (req) => req.orderId === orderId
+      (req) =>
+        req.orderId === orderId || req.orderIds?.includes(orderId) || false
     );
     return request?.orderFilled === true;
   }
@@ -347,11 +357,13 @@ export class QueueManager {
     skipApiCheck: boolean = false
   ): Promise<boolean> {
     const queue = this.processor.getQueue(symbol);
+    // Check both Processing and Completed status - Processing orders are also pending
     const unfilledOrders = queue.filter(
       (req) =>
         req.orderId &&
         req.orderFilled === false &&
-        req.status === QueueStatus.Completed
+        (req.status === QueueStatus.Completed ||
+          req.status === QueueStatus.Processing)
     );
 
     if (unfilledOrders.length === 0) {
@@ -449,7 +461,8 @@ export class QueueManager {
             (req) =>
               req.orderId &&
               req.orderFilled === false &&
-              req.status === QueueStatus.Completed
+              (req.status === QueueStatus.Completed ||
+                req.status === QueueStatus.Processing)
           );
           return stillUnfilled.length > 0;
         }
@@ -537,7 +550,8 @@ export class QueueManager {
         (req) =>
           req.orderId &&
           req.orderFilled === false &&
-          req.status === QueueStatus.Completed &&
+          (req.status === QueueStatus.Completed ||
+            req.status === QueueStatus.Processing) &&
           req.orderParams
       );
 
@@ -581,7 +595,18 @@ export class QueueManager {
                   symbol,
                   (req) => req.orderId === request.orderId,
                   (req) => {
+                    // Update orderId and add to history for retry tracking
+                    const oldOrderId = req.orderId;
                     req.orderId = newOrderId;
+                    if (!req.orderIds) {
+                      req.orderIds = oldOrderId ? [oldOrderId] : [];
+                    }
+                    if (oldOrderId && !req.orderIds.includes(oldOrderId)) {
+                      req.orderIds.push(oldOrderId);
+                    }
+                    if (!req.orderIds.includes(newOrderId)) {
+                      req.orderIds.push(newOrderId);
+                    }
                   }
                 );
               },
@@ -612,7 +637,8 @@ export class QueueManager {
       (req) =>
         req.orderId &&
         req.orderFilled === false &&
-        req.status === QueueStatus.Completed
+        (req.status === QueueStatus.Completed ||
+          req.status === QueueStatus.Processing)
     ).length;
 
     logWithContext(
