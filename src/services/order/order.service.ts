@@ -80,10 +80,11 @@ export class OrderService {
   }
 
   /**
-   * Validate and adjust quantity based on instrument requirements
+   * Validate quantity based on instrument requirements
+   * IMPORTANT: Does NOT adjust/round quantity - returns original quantity if valid
    * @param symbol - Trading symbol
-   * @param quantity - Original quantity
-   * @returns Adjusted quantity or null if validation fails
+   * @param quantity - Original quantity (will NOT be changed)
+   * @returns Validation result with original quantity or null if validation fails
    */
   async validateAndAdjustQuantity(
     symbol: string,
@@ -104,14 +105,15 @@ export class OrderService {
       return { quantity, adjusted: false };
     }
 
-    let adjustedQuantity = quantity;
-    let adjusted = false;
-    const reasons: string[] = [];
-
     // Check minimum quantity
     if (instrumentInfo.minOrderQty) {
       const minQty = parseFloat(instrumentInfo.minOrderQty);
       if (quantity < minQty) {
+        logWithContext(LogLevel.Warn, "Quantity below minimum", {
+          symbol,
+          quantity,
+          minQty,
+        });
         return null; // Quantity too small
       }
     }
@@ -120,30 +122,39 @@ export class OrderService {
     if (instrumentInfo.maxOrderQty) {
       const maxQty = parseFloat(instrumentInfo.maxOrderQty);
       if (quantity > maxQty) {
+        logWithContext(LogLevel.Warn, "Quantity above maximum", {
+          symbol,
+          quantity,
+          maxQty,
+        });
         return null; // Quantity too large
       }
     }
 
-    // Round to qtyStep if available
+    // Validate qtyStep (check if quantity is valid, but don't adjust it)
     if (instrumentInfo.qtyStep) {
-      const originalQty = adjustedQuantity;
-      adjustedQuantity = this.roundQuantityToStep(
-        adjustedQuantity,
-        instrumentInfo.qtyStep
-      );
-
-      if (adjustedQuantity !== originalQty) {
-        adjusted = true;
-        reasons.push(
-          `Rounded down from ${originalQty} to ${adjustedQuantity} (qtyStep: ${instrumentInfo.qtyStep})`
-        );
+      const step = parseFloat(instrumentInfo.qtyStep);
+      if (step > 0) {
+        const remainder = quantity % step;
+        // Allow small floating point errors (0.00000001)
+        if (remainder > 0.00000001 && remainder < step - 0.00000001) {
+          logWithContext(LogLevel.Warn, "Quantity does not match qtyStep", {
+            symbol,
+            quantity,
+            qtyStep: instrumentInfo.qtyStep,
+            remainder: remainder.toFixed(10),
+            note: "Quantity will be sent as-is, Bybit API may reject or adjust it",
+          });
+          // Don't reject - let Bybit API handle it, but log warning
+          // Return original quantity without adjustment
+        }
       }
     }
 
+    // Return original quantity without any adjustments
     return {
-      quantity: adjustedQuantity,
-      adjusted,
-      reason: reasons.join(", "),
+      quantity,
+      adjusted: false,
     };
   }
 

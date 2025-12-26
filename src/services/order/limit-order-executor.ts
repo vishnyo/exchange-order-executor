@@ -162,11 +162,47 @@ export class LimitOrderExecutor {
         return;
       }
 
-      // 5. Разместить ордер на бирже
+      // 5. Округлить цену для limit ордеров (если указана)
+      let finalPrice = params.price;
+      if (params.orderType === OrderType.Limit && params.price !== undefined) {
+        try {
+          const instrumentInfo = await this.client.getInstrumentInfo(params.symbol);
+          if (instrumentInfo?.tickSize) {
+            const tick = parseFloat(instrumentInfo.tickSize);
+            if (tick > 0) {
+              // Round to nearest tick size
+              finalPrice = Math.round(params.price / tick) * tick;
+              // Preserve precision based on tickSize decimal places
+              const decimals = instrumentInfo.tickSize.includes(".")
+                ? instrumentInfo.tickSize.split(".")[1].length
+                : 0;
+              finalPrice = parseFloat(finalPrice.toFixed(decimals));
+              
+              if (finalPrice !== params.price) {
+                logWithContext(LogLevel.Info, "Price rounded to tickSize", {
+                  symbol: params.symbol,
+                  originalPrice: params.price,
+                  roundedPrice: finalPrice,
+                  tickSize: instrumentInfo.tickSize,
+                });
+              }
+            }
+          }
+        } catch (error) {
+          logWithContext(LogLevel.Warn, "Failed to get instrument info for price rounding", {
+            symbol: params.symbol,
+            error: error instanceof Error ? error.message : String(error),
+            note: "Using original price without rounding",
+          });
+        }
+      }
+
+      // 6. Разместить ордер на бирже
       const orderParams: PlaceOrderParams = {
         ...params,
         clientOrderId,
-        quantity: validatedParams.quantity,
+        quantity: validatedParams.quantity, // Quantity НЕ изменяется - используется оригинальное значение
+        price: finalPrice, // Цена округлена по tickSize
       };
 
       let result: OrderResult;
