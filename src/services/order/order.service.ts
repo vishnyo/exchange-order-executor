@@ -9,7 +9,10 @@
 
 import type { QuantityValidation, BybitClientInterface } from "./order.types";
 import type { PlaceOrderParams, OrderResult } from "../../core/types";
-import type { SubmitOrderData, HistoricOrderData } from "../../clients/bybit-rest/bybit.types";
+import type {
+  SubmitOrderData,
+  HistoricOrderData,
+} from "../../clients/bybit-rest/bybit.types";
 import { OrderType, OrderSide, OrderStatus } from "../../core/types";
 import { LogLevel } from "../../infrastructure/logger/logger.types";
 import {
@@ -67,24 +70,61 @@ export class OrderService {
   roundQuantityToStep(quantity: number, qtyStep: string): number {
     const step = parseFloat(qtyStep);
     if (step <= 0 || isNaN(step)) {
-      return quantity;
+      // If no valid step, truncate to 2 decimal places (cut off, not round)
+      return Math.floor(quantity * 100) / 100;
     }
 
     // Round down to nearest step (always to smaller value)
+    // Example: quantity=0.1691, step=0.001 -> 0.1691/0.001=169.1 -> floor(169.1)=169 -> 169*0.001=0.169
     const rounded = Math.floor(quantity / step) * step;
 
-    // Preserve precision based on qtyStep decimal places
-    const decimals = qtyStep.includes(".") ? qtyStep.split(".")[1].length : 0;
+    // Truncate to max 2 decimal places (cut off, not round)
+    // Example: 0.169 -> 0.16, 0.1691 -> 0.16
+    let result = Math.floor(rounded * 100) / 100;
 
-    return parseFloat(rounded.toFixed(decimals));
+    // Additional validation: ensure result is a multiple of step (handle floating point errors)
+    const remainder = Math.abs(result % step);
+    const epsilon = step * 0.0001; // Allow very small floating point errors
+    if (remainder > epsilon && remainder < step - epsilon) {
+      // If not a perfect multiple, truncate down again to be safe
+      result = Math.floor(result / step) * step;
+      result = Math.floor(result * 100) / 100; // Truncate to 2 decimals
+      logWithContext(
+        LogLevel.Warn,
+        "Quantity required additional truncation due to floating point error",
+        {
+          originalQuantity: quantity,
+          firstTruncate: Math.floor(rounded * 100) / 100,
+          finalResult: result,
+          qtyStep,
+          step,
+          remainder: remainder.toFixed(10),
+        }
+      );
+    }
+
+    // Debug logging for quantity truncation
+    if (result !== quantity) {
+      logWithContext(LogLevel.Debug, "Quantity truncated down", {
+        originalQuantity: quantity,
+        truncatedQuantity: result,
+        qtyStep,
+        step,
+        calculation: `floor(${quantity} / ${step}) * ${step} = ${rounded} -> truncate to 2 decimals = ${result}`,
+        method: "truncate (cut off, not round)",
+      });
+    }
+
+    return result;
   }
 
   /**
-   * Validate quantity based on instrument requirements
-   * IMPORTANT: Does NOT adjust/round quantity - returns original quantity if valid
+   * Validate and adjust quantity based on instrument requirements
+   * IMPORTANT: Only rounds DOWN to qtyStep (never increases quantity)
+   * This ensures order size is never increased, only adjusted to meet exchange requirements
    * @param symbol - Trading symbol
-   * @param quantity - Original quantity (will NOT be changed)
-   * @returns Validation result with original quantity or null if validation fails
+   * @param quantity - Original quantity
+   * @returns Adjusted quantity (rounded down) or null if validation fails
    */
   async validateAndAdjustQuantity(
     symbol: string,
@@ -104,6 +144,10 @@ export class OrderService {
       );
       return { quantity, adjusted: false };
     }
+
+    let adjustedQuantity = quantity;
+    let adjusted = false;
+    const reasons: string[] = [];
 
     // Check minimum quantity
     if (instrumentInfo.minOrderQty) {
@@ -131,30 +175,59 @@ export class OrderService {
       }
     }
 
-    // Validate qtyStep (check if quantity is valid, but don't adjust it)
+    // Round DOWN to qtyStep if available (never increase quantity)
+    // This ensures we meet exchange requirements without increasing order size
+    // IMPORTANT: Result will always have max 2 decimal places
     if (instrumentInfo.qtyStep) {
-      const step = parseFloat(instrumentInfo.qtyStep);
-      if (step > 0) {
-        const remainder = quantity % step;
-        // Allow small floating point errors (0.00000001)
-        if (remainder > 0.00000001 && remainder < step - 0.00000001) {
-          logWithContext(LogLevel.Warn, "Quantity does not match qtyStep", {
+      const originalQty = adjustedQuantity;
+      adjustedQuantity = this.roundQuantityToStep(
+        adjustedQuantity,
+        instrumentInfo.qtyStep
+      );
+
+      if (adjustedQuantity !== originalQty) {
+        adjusted = true;
+        reasons.push(
+          `Truncated from ${originalQty} to ${adjustedQuantity} (qtyStep: ${instrumentInfo.qtyStep}, max 2 decimals) - order size reduced to meet exchange requirements`
+        );
+        logWithContext(
+          LogLevel.Info,
+          "Quantity truncated to qtyStep (max 2 decimals)",
+          {
             symbol,
-            quantity,
+            originalQuantity: originalQty,
+            adjustedQuantity,
             qtyStep: instrumentInfo.qtyStep,
-            remainder: remainder.toFixed(10),
-            note: "Quantity will be sent as-is, Bybit API may reject or adjust it",
-          });
-          // Don't reject - let Bybit API handle it, but log warning
-          // Return original quantity without adjustment
-        }
+            note: "Quantity was rounded DOWN to meet exchange requirements and limited to 2 decimal places. Order size was NOT increased.",
+          }
+        );
+      }
+    } else {
+      // If no qtyStep, still truncate to 2 decimal places
+      const originalQty = adjustedQuantity;
+      adjustedQuantity = Math.floor(adjustedQuantity * 100) / 100;
+      if (adjustedQuantity !== originalQty) {
+        adjusted = true;
+        reasons.push(
+          `Truncated from ${originalQty} to ${adjustedQuantity} (max 2 decimals) - no qtyStep available`
+        );
+        logWithContext(
+          LogLevel.Info,
+          "Quantity truncated to 2 decimals (no qtyStep)",
+          {
+            symbol,
+            originalQuantity: originalQty,
+            adjustedQuantity,
+            note: "Quantity was truncated (cut off) to 2 decimal places. qtyStep not available from exchange.",
+          }
+        );
       }
     }
 
-    // Return original quantity without any adjustments
     return {
-      quantity,
-      adjusted: false,
+      quantity: adjustedQuantity,
+      adjusted,
+      reason: reasons.join(", "),
     };
   }
 
