@@ -4,8 +4,7 @@
  */
 
 import type { PlaceOrderParams, OrderResult, OrderStatusResponse } from "../../core/types";
-import type { WebSocketService, OrderUpdateEvent } from "../../clients/bybit-websocket/bybit.websocket.client";
-import type { IOrderStatusChecker, IOrderOperations, IWebSocketService } from "./queue.interfaces";
+import type { IOrderStatusChecker, IOrderOperations } from "./queue.interfaces";
 
 /**
  * Adapter to convert function-based order status checking to interface-based
@@ -74,20 +73,6 @@ export class OrderOperationsAdapter implements IOrderOperations {
     symbol: string
   ): Promise<{ tickSize?: string } | null> {
     return this.getInstrumentInfoFn(symbol);
-  }
-}
-
-/**
- * Adapter to convert WebSocketService to IWebSocketService
- */
-export class WebSocketServiceAdapter implements IWebSocketService {
-  constructor(private wsService: WebSocketService) {}
-
-  subscribeToOrder(
-    orderId: string,
-    callback: (event: OrderUpdateEvent) => void
-  ): void {
-    this.wsService.subscribeToOrder(orderId, callback);
   }
 }
 

@@ -6,6 +6,12 @@ import helmet from "helmet";
 import { BybitClient } from "./clients/bybit-rest/bybit.rest.client";
 import { OrderService } from "./services/order/order.service";
 import { WebSocketService } from "./clients/bybit-websocket/bybit.websocket.client";
+import { LimitOrderExecutor } from "./services/order/limit-order-executor";
+import { ReconciliationService } from "./services/order/reconciliation.service";
+import {
+  orderEventBus,
+  OrderLifecycleEvent,
+} from "./services/order/order-events";
 import {
   placeOrderRequest,
   closePositionRequest,
@@ -42,7 +48,6 @@ import { queueManager } from "./services/queue/queue.service";
 import {
   OrderStatusCheckerAdapter,
   OrderOperationsAdapter,
-  WebSocketServiceAdapter,
 } from "./services/queue/queue.adapters";
 
 // Determine which .env file to load
@@ -210,9 +215,29 @@ const wsService = new WebSocketService({
   demoTrading: isDemoTrading,
 });
 
-// Configure queue manager to use WebSocket for real-time updates (using adapter)
-const wsServiceAdapter = new WebSocketServiceAdapter(wsService);
-queueManager.setWebSocketService(wsServiceAdapter);
+// WebSocket updates are handled via Event Bus - no adapter needed
+
+// Initialize LimitOrderExecutor (Event-Driven, Single-Writer)
+// Это единственный executor для обработки ордеров согласно best practices
+const limitOrderExecutor = new LimitOrderExecutor(bybitClient, orderService);
+
+// Setup event handlers for order lifecycle events
+orderEventBus.onAllLifecycleEvents((event, data) => {
+  logWithContext(LogLevel.Debug, "Order lifecycle event", {
+    event,
+    orderId: data.orderId,
+    clientOrderId: data.clientOrderId,
+    symbol: data.symbol,
+    state: data.state,
+  });
+
+  // Update queue manager when orders are filled/canceled
+  if (event === OrderLifecycleEvent.ORDER_FILLED) {
+    queueManager.markOrderFilled(data.symbol, data.orderId, data.filledPrice);
+  } else if (event === OrderLifecycleEvent.ORDER_CANCELED) {
+    queueManager.markOrderCanceled(data.symbol, data.orderId);
+  }
+});
 
 // Connect WebSocket (non-blocking)
 wsService.connect().catch((error: unknown) => {
@@ -225,6 +250,32 @@ wsService.connect().catch((error: unknown) => {
     }
   );
 });
+
+// Reconciliation on startup (after WebSocket connection attempt)
+// This syncs state machine with exchange state
+const reconciliationService = new ReconciliationService(orderStatusChecker);
+// Run reconciliation in background after a short delay to allow WebSocket to connect
+// Note: Reconciliation will run for symbols that have active orders
+// For now, we'll skip automatic reconciliation on startup to avoid unnecessary API calls
+// It can be triggered manually if needed
+// setTimeout(async () => {
+//   try {
+//     // Get all symbols that have active orders in state machine
+//     const activeOrders = orderStateMachine.getActiveOrders();
+//     const activeSymbols = Array.from(new Set(activeOrders.map(o => o.symbol)));
+//
+//     if (activeSymbols.length > 0) {
+//       logWithContext(LogLevel.Info, "Starting reconciliation with exchange", {
+//         symbolsCount: activeSymbols.length,
+//       });
+//       await reconciliationService.reconcileAllSymbols(activeSymbols);
+//     }
+//   } catch (error) {
+//     logWithContext(LogLevel.Error, "Reconciliation failed", {
+//       error: error instanceof Error ? error.message : String(error),
+//     });
+//   }
+// }, 5000); // Wait 5 seconds for WebSocket to connect
 
 // All endpoints disabled except /webhook
 // Health, WebSocket status, verify, and trade endpoints removed for security
@@ -432,7 +483,11 @@ app.post(
         async () => {
           // Wait for pending orders to be filled before placing the next order
           // This ensures orders are placed sequentially: only place next order after previous one is filled
-          const hasPendingOrders = await queueManager.hasPendingOrders(symbol);
+          // Skip API check for faster response when order was just filled (optimization)
+          const hasPendingOrders = await queueManager.hasPendingOrders(
+            symbol,
+            true
+          );
           if (hasPendingOrders) {
             logWithContext(
               LogLevel.Info,
@@ -631,12 +686,46 @@ async function processWebhookRequest(
           }
         : undefined;
 
+      // For limit orders, get current market price and adjust order price based on it
+      let finalPrice = price;
+      if (orderType === OrderType.Limit && price !== undefined) {
+        try {
+          const currentPrice = await bybitClient.getCurrentPrice(symbol);
+          if (currentPrice && currentPrice > 0) {
+            // Use current market price instead of webhook price
+            // This ensures orders are placed at current market conditions
+            logWithContext(
+              LogLevel.Info,
+              "Using current market price for limit order",
+              {
+                symbol,
+                webhookPrice: price,
+                currentMarketPrice: currentPrice.toFixed(2),
+                note: "Order price adjusted based on current market price",
+              }
+            );
+            finalPrice = currentPrice;
+          }
+        } catch (error) {
+          logWithContext(
+            LogLevel.Warn,
+            "Failed to get current price, using webhook price",
+            {
+              symbol,
+              error: error instanceof Error ? error.message : String(error),
+            }
+          );
+          // Fallback to webhook price if current price fetch fails
+          finalPrice = price;
+        }
+      }
+
       result = await placeOrderRequest(requestServiceConfig, {
         symbol,
         side: OrderSide.Buy,
         orderType,
         quantity,
-        price: orderType === OrderType.Limit ? price : undefined,
+        price: orderType === OrderType.Limit ? finalPrice : undefined,
         stopLoss: data.stop_loss,
         takeProfit: data.take_profit,
         limitOrderRetry,
@@ -650,7 +739,7 @@ async function processWebhookRequest(
           side: OrderSide.Buy,
           orderType,
           quantity,
-          price: orderType === OrderType.Limit ? price : undefined,
+          price: orderType === OrderType.Limit ? finalPrice : undefined,
           stopLoss: data.stop_loss,
           takeProfit: data.take_profit,
           limitOrderRetry,
@@ -748,12 +837,46 @@ async function processWebhookRequest(
           }
         : undefined;
 
+      // For limit orders, get current market price and adjust order price based on it
+      let finalPrice = price;
+      if (orderType === OrderType.Limit && price !== undefined) {
+        try {
+          const currentPrice = await bybitClient.getCurrentPrice(symbol);
+          if (currentPrice && currentPrice > 0) {
+            // Use current market price instead of webhook price
+            // This ensures orders are placed at current market conditions
+            logWithContext(
+              LogLevel.Info,
+              "Using current market price for limit order",
+              {
+                symbol,
+                webhookPrice: price,
+                currentMarketPrice: currentPrice.toFixed(2),
+                note: "Order price adjusted based on current market price",
+              }
+            );
+            finalPrice = currentPrice;
+          }
+        } catch (error) {
+          logWithContext(
+            LogLevel.Warn,
+            "Failed to get current price, using webhook price",
+            {
+              symbol,
+              error: error instanceof Error ? error.message : String(error),
+            }
+          );
+          // Fallback to webhook price if current price fetch fails
+          finalPrice = price;
+        }
+      }
+
       result = await placeOrderRequest(requestServiceConfig, {
         symbol,
         side: OrderSide.Sell,
         orderType,
         quantity,
-        price: orderType === OrderType.Limit ? price : undefined,
+        price: orderType === OrderType.Limit ? finalPrice : undefined,
         stopLoss: data.stop_loss,
         takeProfit: data.take_profit,
         limitOrderRetry,
@@ -772,7 +895,7 @@ async function processWebhookRequest(
             side: OrderSide.Sell,
             orderType,
             quantity,
-            price: orderType === OrderType.Limit ? price : undefined,
+            price: orderType === OrderType.Limit ? finalPrice : undefined,
             stopLoss: data.stop_loss,
             takeProfit: data.take_profit,
             limitOrderRetry,

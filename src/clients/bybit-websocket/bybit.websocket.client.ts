@@ -9,17 +9,10 @@ import { LogLevel } from "../../infrastructure/logger/logger.types";
 import { logWithContext } from "../../infrastructure/logger/logger";
 import { TradingMode } from "../../core/types";
 import { BYBIT_CATEGORY_LINEAR } from "../../core/constants";
+import { orderEventBus, ExchangeEvent } from "../../services/order/order-events";
 
-export interface OrderUpdateEvent {
-  orderId: string;
-  symbol: string;
-  filled: boolean;
-  status: string;
-  filledQty?: string;
-  avgPrice?: string;
-}
-
-export type OrderUpdateCallback = (event: OrderUpdateEvent) => void;
+// OrderUpdateEvent removed - using Event Bus instead
+// All updates go through orderEventBus.emitExchangeUpdate()
 
 /**
  * WebSocket Service for real-time order status updates
@@ -32,8 +25,6 @@ export class WebSocketService {
   private maxReconnectAttempts: number = 5;
   private reconnectDelay: number = 5000; // 5 seconds
   private reconnectTimer: NodeJS.Timeout | null = null;
-  private orderCallbacks: Map<string, OrderUpdateCallback> = new Map(); // orderId -> callback
-  private symbolCallbacks: Map<string, Set<OrderUpdateCallback>> = new Map(); // symbol -> callbacks
   private config: BybitConfig;
   private demoTrading: boolean;
 
@@ -280,141 +271,16 @@ export class WebSocketService {
       const filledQty = order.cumExecQty || "0";
       const avgPrice = order.avgPrice;
 
-      // Determine if order is filled
-      // Order is filled if status is "Filled" or if cumExecQty > 0
-      const filled =
-        status === "Filled" ||
-        (filledQty !== undefined &&
-          filledQty !== null &&
-          parseFloat(filledQty) > 0);
-
-      const event: OrderUpdateEvent = {
+      // Emit to event bus (single source of truth)
+      orderEventBus.emitExchangeUpdate({
         orderId,
         symbol,
-        filled,
         status,
         filledQty,
         avgPrice,
-      };
-
-      // Notify callbacks
-      this.notifyOrderUpdate(event);
-    }
-  }
-
-  /**
-   * Notify registered callbacks about order updates
-   */
-  private notifyOrderUpdate(event: OrderUpdateEvent): void {
-    // Notify order-specific callbacks
-    const orderCallback = this.orderCallbacks.get(event.orderId);
-    if (orderCallback) {
-      try {
-        orderCallback(event);
-      } catch (error) {
-        logWithContext(LogLevel.Error, "Error in order update callback", {
-          orderId: event.orderId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-
-    // Notify symbol-specific callbacks
-    const symbolCallbacks = this.symbolCallbacks.get(event.symbol);
-    if (symbolCallbacks) {
-      for (const callback of symbolCallbacks) {
-        try {
-          callback(event);
-        } catch (error) {
-          logWithContext(LogLevel.Error, "Error in symbol update callback", {
-            symbol: event.symbol,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-      }
-    }
-  }
-
-  /**
-   * Subscribe to order updates for a specific order ID
-   * @param orderId - Order ID to track
-   * @param callback - Callback function to call when order updates
-   */
-  subscribeToOrder(orderId: string, callback: OrderUpdateCallback): void {
-    this.orderCallbacks.set(orderId, callback);
-
-    logWithContext(LogLevel.Debug, "Subscribed to order updates", {
-      orderId,
-    });
-
-    // Ensure WebSocket is connected
-    if (!this.isConnected && !this.isConnecting) {
-      this.connect().catch((error) => {
-        logWithContext(LogLevel.Error, "Failed to connect WebSocket", {
-          error: error instanceof Error ? error.message : String(error),
-        });
+        timestamp: Date.now(),
       });
     }
-  }
-
-  /**
-   * Subscribe to order updates for all orders of a symbol
-   * @param symbol - Trading symbol
-   * @param callback - Callback function to call when any order updates
-   */
-  subscribeToSymbol(symbol: string, callback: OrderUpdateCallback): void {
-    if (!this.symbolCallbacks.has(symbol)) {
-      this.symbolCallbacks.set(symbol, new Set());
-    }
-    this.symbolCallbacks.get(symbol)?.add(callback);
-
-    logWithContext(LogLevel.Debug, "Subscribed to symbol order updates", {
-      symbol,
-    });
-
-    // Ensure WebSocket is connected
-    if (!this.isConnected && !this.isConnecting) {
-      this.connect().catch((error) => {
-        logWithContext(LogLevel.Error, "Failed to connect WebSocket", {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      });
-    }
-  }
-
-  /**
-   * Unsubscribe from order updates
-   * @param orderId - Order ID to unsubscribe from
-   */
-  unsubscribeFromOrder(orderId: string): void {
-    this.orderCallbacks.delete(orderId);
-    logWithContext(LogLevel.Debug, "Unsubscribed from order updates", {
-      orderId,
-    });
-  }
-
-  /**
-   * Unsubscribe from symbol updates
-   * @param symbol - Trading symbol
-   * @param callback - Optional callback to remove (if not provided, removes all)
-   */
-  unsubscribeFromSymbol(symbol: string, callback?: OrderUpdateCallback): void {
-    const callbacks = this.symbolCallbacks.get(symbol);
-    if (callbacks) {
-      if (callback) {
-        callbacks.delete(callback);
-      } else {
-        callbacks.clear();
-      }
-
-      if (callbacks.size === 0) {
-        this.symbolCallbacks.delete(symbol);
-      }
-    }
-
-    logWithContext(LogLevel.Debug, "Unsubscribed from symbol order updates", {
-      symbol,
-    });
   }
 
   /**
@@ -479,8 +345,6 @@ export class WebSocketService {
 
     this.isConnected = false;
     this.isConnecting = false;
-    this.orderCallbacks.clear();
-    this.symbolCallbacks.clear();
   }
 
   /**
@@ -497,15 +361,11 @@ export class WebSocketService {
     connected: boolean;
     connecting: boolean;
     reconnectAttempts: number;
-    subscribedOrders: number;
-    subscribedSymbols: number;
   } {
     return {
       connected: this.isConnected,
       connecting: this.isConnecting,
       reconnectAttempts: this.reconnectAttempts,
-      subscribedOrders: this.orderCallbacks.size,
-      subscribedSymbols: this.symbolCallbacks.size,
     };
   }
 }

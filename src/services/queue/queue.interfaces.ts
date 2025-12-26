@@ -4,7 +4,6 @@
  */
 
 import type { PlaceOrderParams, OrderResult, OrderStatusResponse } from "../../core/types";
-import type { WebSocketService, OrderUpdateEvent } from "../../clients/bybit-websocket/bybit.websocket.client";
 
 /**
  * Interface for checking order status
@@ -50,16 +49,6 @@ export interface IOrderOperations {
    * Get instrument information (for tick size, etc.)
    */
   getInstrumentInfo(symbol: string): Promise<{ tickSize?: string } | null>;
-}
-
-/**
- * Interface for WebSocket service
- */
-export interface IWebSocketService {
-  subscribeToOrder(
-    orderId: string,
-    callback: (event: OrderUpdateEvent) => void
-  ): void;
 }
 
 /**

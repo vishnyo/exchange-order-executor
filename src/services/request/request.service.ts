@@ -12,6 +12,15 @@ import type {
 import type { RequestServiceConfig } from "./request.types";
 import { LogLevel } from "../../infrastructure/logger/logger.types";
 import { logWithContext } from "../../infrastructure/logger/logger";
+import { OrderType } from "../../core/types";
+import { orderStateMachine, OrderState } from "../order/order-state-machine";
+import {
+  orderEventBus,
+  OrderLifecycleEvent,
+  OrderCommandEvent,
+} from "../order/order-events";
+import { idempotencyManager } from "../order/idempotency-manager";
+import { commandQueue, type QueuedCommand } from "../order/command-queue";
 
 /**
  * Place an order request
@@ -24,8 +33,6 @@ export async function placeOrderRequest(
   config: RequestServiceConfig,
   params: PlaceOrderParams
 ): Promise<OrderResult> {
-  const { bybitClient } = config;
-
   try {
     logWithContext(LogLevel.Info, "Placing order request", {
       symbol: params.symbol,
@@ -33,10 +40,144 @@ export async function placeOrderRequest(
       orderType: params.orderType,
       quantity: params.quantity,
       price: params.price,
+      clientOrderId: params.clientOrderId,
     });
 
-    // Use bybit client's placeOrder which handles retry logic internally
-    const result = await bybitClient.placeOrder(params);
+    // 1. Генерировать или использовать clientOrderId
+    const strategyId = params.clientOrderId?.split("_")[0] || "webhook";
+    const clientOrderId =
+      params.clientOrderId ||
+      idempotencyManager.generateClientOrderId(strategyId, Date.now());
+
+    // 2. Проверить идемпотентность
+    if (idempotencyManager.isDuplicate(clientOrderId)) {
+      const existing = idempotencyManager.getProcessedOrder(clientOrderId);
+      logWithContext(LogLevel.Warn, "Duplicate order prevented", {
+        clientOrderId,
+        existingOrderId: existing?.orderId,
+      });
+
+      return {
+        success: false,
+        error: `Duplicate order detected: ${clientOrderId}`,
+        data: { clientOrderId, existing },
+      };
+    }
+
+    // 3. Создать ордер в state machine
+    orderStateMachine.createOrder(
+      clientOrderId,
+      params.symbol,
+      params.quantity
+    );
+
+    // 4. Добавить команду в очередь (Single-Writer Principle)
+    const commandType =
+      params.orderType === OrderType.Limit
+        ? OrderCommandEvent.PLACE_LIMIT_ORDER
+        : OrderCommandEvent.PLACE_MARKET_ORDER;
+
+    const command: QueuedCommand = {
+      id: `place_${clientOrderId}_${Date.now()}`,
+      type: commandType,
+      data: {
+        clientOrderId,
+        params: {
+          ...params,
+          clientOrderId,
+        },
+        timestamp: Date.now(),
+      },
+      timestamp: Date.now(),
+    };
+
+    // 5. Перейти в состояние PLACING
+    orderStateMachine.transition(
+      clientOrderId,
+      OrderState.PLACING,
+      "Command enqueued, waiting for execution"
+    );
+
+    // 6. Ждать результата от LimitOrderExecutor через события
+    const result = await new Promise<OrderResult>((resolve) => {
+      let resolved = false;
+
+      // Таймаут для ожидания результата
+      const timeout = setTimeout(() => {
+        if (!resolved) {
+          resolved = true;
+          const state = orderStateMachine.getState(clientOrderId);
+          logWithContext(LogLevel.Warn, "Order placement timeout", {
+            clientOrderId,
+            symbol: params.symbol,
+            state,
+          });
+
+          resolve({
+            success: false,
+            error: "Order placement timeout - command may still be processing",
+            data: { clientOrderId, state },
+          });
+        }
+      }, 30000); // 30 секунд таймаут
+
+      // Слушать события размещения
+      const onPlaced = (data: {
+        clientOrderId?: string;
+        orderId: string;
+        symbol: string;
+      }) => {
+        if (
+          data.clientOrderId === clientOrderId ||
+          data.symbol === params.symbol
+        ) {
+          if (!resolved) {
+            resolved = true;
+            clearTimeout(timeout);
+            orderEventBus.off(OrderLifecycleEvent.ORDER_PLACED, onPlaced);
+            orderEventBus.off(OrderLifecycleEvent.ORDER_FAILED, onFailed);
+
+            const orderData = orderStateMachine.getOrderData(clientOrderId);
+            resolve({
+              success: true,
+              orderId: data.orderId,
+              filled: false,
+              data: orderData,
+            });
+          }
+        }
+      };
+
+      const onFailed = (data: {
+        clientOrderId?: string;
+        symbol: string;
+        error?: string;
+      }) => {
+        if (
+          data.clientOrderId === clientOrderId ||
+          data.symbol === params.symbol
+        ) {
+          if (!resolved) {
+            resolved = true;
+            clearTimeout(timeout);
+            orderEventBus.off(OrderLifecycleEvent.ORDER_PLACED, onPlaced);
+            orderEventBus.off(OrderLifecycleEvent.ORDER_FAILED, onFailed);
+
+            resolve({
+              success: false,
+              error: data.error || "Order placement failed",
+              data: { clientOrderId },
+            });
+          }
+        }
+      };
+
+      orderEventBus.on(OrderLifecycleEvent.ORDER_PLACED, onPlaced);
+      orderEventBus.on(OrderLifecycleEvent.ORDER_FAILED, onFailed);
+
+      // Добавить команду в очередь после настройки слушателей
+      commandQueue.enqueue(command);
+    });
 
     if (result.success) {
       logWithContext(LogLevel.Info, "Order placed successfully", {

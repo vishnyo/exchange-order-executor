@@ -47,6 +47,9 @@ export interface PlaceOrderParams {
   price?: number;
   stopLoss?: number;
   takeProfit?: number;
+  // Idempotency: client order ID to prevent duplicates
+  // Format: strategyId_timestamp_sequence (e.g., "strategy1_1234567890_1")
+  clientOrderId?: string;
   // Limit order retry options
   limitOrderRetry?: {
     enabled: boolean;

@@ -24,11 +24,9 @@ import type { QueuedRequest } from "./queue.types";
 import { QueueStatus, OrderSide, OrderType } from "../../core/types";
 import type { PlaceOrderParams } from "../../core/types";
 import { LogLevel } from "../../infrastructure/logger/logger.types";
-import type { OrderUpdateEvent } from "../../clients/bybit-websocket/bybit.websocket.client";
 import type {
   IOrderStatusChecker,
   IOrderOperations,
-  IWebSocketService,
   QueueServiceConfig,
 } from "./queue.interfaces";
 import { OrderRetryManager } from "./order-retry.manager";
@@ -44,10 +42,10 @@ export class QueueManager {
   private readonly retryManager: OrderRetryManager;
   private orderStatusChecker?: IOrderStatusChecker;
   private orderOperations?: IOrderOperations;
-  private wsService?: IWebSocketService;
-  private useWebSocket: boolean = false;
   private cleanupInterval?: NodeJS.Timeout;
   private retryInterval?: NodeJS.Timeout;
+  // Track symbols that are waiting for pending orders to clear, so we can wake them immediately
+  private pendingOrderWaiters: Map<string, Array<() => void>> = new Map();
 
   constructor(config?: Partial<QueueServiceConfig>) {
     // Merge config with defaults
@@ -94,11 +92,9 @@ export class QueueManager {
     }, this.config.queueCleanupIntervalMs);
 
     // Periodically check and retry all unfilled orders
-    // When WebSocket is active, we use a longer interval since WebSocket handles fill detection
-    // We still need periodic retries for limit orders (to adjust prices), but less frequently
-    const retryInterval = this.useWebSocket
-      ? this.config.orderCompletionCheckIntervalMs * 5 // 5x longer when WebSocket is active
-      : this.config.orderCompletionCheckIntervalMs;
+    // WebSocket events are handled via Event Bus, but we still need periodic retries
+    // for limit orders (to adjust prices) and as fallback
+    const retryInterval = this.config.orderCompletionCheckIntervalMs;
 
     this.retryInterval = setInterval(() => {
       this.retryAllUnfilledOrders().catch((error) => {
@@ -135,31 +131,13 @@ export class QueueManager {
    * Set order operations (dependency injection)
    */
   setOrderOperations(operations: IOrderOperations): void {
+    // Always use current market price from API (no caching)
+    // This ensures orders are placed at current market conditions
     this.orderOperations = operations;
     this.retryManager.setOrderOperations(operations);
   }
 
-  /**
-   * Set WebSocket service for real-time order updates
-   */
-  setWebSocketService(service: IWebSocketService): void {
-    this.wsService = service;
-    this.useWebSocket = true;
-    this.retryManager.setWebSocketService(service);
-
-    // Restart periodic tasks with WebSocket-optimized intervals
-    this.stop();
-    this.startPeriodicTasks();
-
-    logWithContext(
-      LogLevel.Info,
-      "WebSocket service configured for queue service",
-      {
-        useWebSocket: true,
-        note: "Retry interval optimized for WebSocket (less frequent polling)",
-      }
-    );
-  }
+  // WebSocket updates are handled via Event Bus - no direct service needed
 
   /**
    * Process webhook requests for a symbol sequentially
@@ -267,43 +245,18 @@ export class QueueManager {
       orderSide,
     });
 
-    // Subscribe to WebSocket updates
-    if (this.useWebSocket && this.wsService) {
-      this.wsService.subscribeToOrder(orderId, (event: OrderUpdateEvent) => {
-        if (event.filled) {
-          logWithContext(LogLevel.Info, "Order filled via WebSocket", {
-            symbol,
-            orderId,
-            status: event.status,
-            filledQty: event.filledQty,
-            avgPrice: event.avgPrice,
-          });
-          this.markOrderFilled(symbol, orderId);
-        } else if (
-          event.status === "Cancelled" ||
-          event.status === "Rejected" ||
-          event.status === "Canceled"
-        ) {
-          this.markOrderCanceled(symbol, orderId);
-          logWithContext(
-            LogLevel.Info,
-            "Order canceled/rejected via WebSocket",
-            {
-              symbol,
-              orderId,
-              status: event.status,
-              note: "Order cleared from queue, next order can proceed",
-            }
-          );
-        }
-      });
-    }
+    // WebSocket updates are handled via Event Bus in index.ts
+    // LimitOrderExecutor processes events and updates state machine
+    // QueueManager receives updates through lifecycle events
   }
 
   /**
    * Mark an order as filled
+   * @param symbol - Trading symbol
+   * @param orderId - Order ID
+   * @param filledPrice - Optional filled price (from WebSocket avgPrice) to pass to next order
    */
-  markOrderFilled(symbol: string, orderId: string): void {
+  markOrderFilled(symbol: string, orderId: string, filledPrice?: number): void {
     const updated = this.processor.updateRequest(
       symbol,
       (req) => req.orderId === orderId,
@@ -314,11 +267,18 @@ export class QueueManager {
 
     if (updated) {
       this.retryManager.clearRetryTracking(orderId);
+
       logWithContext(LogLevel.Info, "Order marked as filled in queue", {
         symbol,
         orderId,
+        filledPrice: filledPrice?.toFixed(2),
       });
+
+      // Wake up any waiters that are waiting for pending orders to clear
+      this.wakePendingOrderWaiters(symbol);
+
       // Immediately trigger processing of next order
+      // Next order will get current market price from API
       setImmediate(() => this.processNextInQueue(symbol));
     }
   }
@@ -346,8 +306,24 @@ export class QueueManager {
           note: "Order was canceled externally, allowing next order to proceed",
         }
       );
+
+      // Wake up any waiters that are waiting for pending orders to clear
+      this.wakePendingOrderWaiters(symbol);
+
       // Immediately trigger processing of next order
       setImmediate(() => this.processNextInQueue(symbol));
+    }
+  }
+
+  /**
+   * Wake up any waiters that are waiting for pending orders to clear for this symbol
+   */
+  private wakePendingOrderWaiters(symbol: string): void {
+    const waiters = this.pendingOrderWaiters.get(symbol);
+    if (waiters && waiters.length > 0) {
+      // Wake all waiters (they will check hasPendingOrders and continue if cleared)
+      waiters.forEach((wake) => wake());
+      this.pendingOrderWaiters.delete(symbol);
     }
   }
 
@@ -364,8 +340,12 @@ export class QueueManager {
 
   /**
    * Check if there are pending (unfilled) orders for a symbol
+   * @param skipApiCheck - If true, skip API check for faster response (use when order was just filled)
    */
-  async hasPendingOrders(symbol: string): Promise<boolean> {
+  async hasPendingOrders(
+    symbol: string,
+    skipApiCheck: boolean = false
+  ): Promise<boolean> {
     const queue = this.processor.getQueue(symbol);
     const unfilledOrders = queue.filter(
       (req) =>
@@ -375,6 +355,12 @@ export class QueueManager {
     );
 
     if (unfilledOrders.length === 0) {
+      // If skipApiCheck is true (e.g., order was just filled), return immediately
+      // This avoids unnecessary API calls for instant order placement
+      if (skipApiCheck) {
+        return false;
+      }
+
       // Also check for open orders via API (in case we missed tracking some)
       if (this.orderStatusChecker) {
         try {
@@ -495,24 +481,55 @@ export class QueueManager {
     }
 
     const startTime = Date.now();
-    // When WebSocket is active, we can check less frequently since WebSocket will notify us immediately
-    // The periodic retry task will handle retries, so we just need to check occasionally
-    const checkInterval = this.useWebSocket
-      ? this.config.orderCompletionCheckIntervalMs * 3 // Check every 3 seconds when WebSocket is active
-      : this.config.orderCompletionCheckIntervalMs; // Check every 1 second when using REST polling
+    // Use wake-up mechanism for instant notification via Event Bus
+    // Fallback to polling if needed
+    const checkInterval = this.config.orderCompletionCheckIntervalMs * 10; // Fallback interval
+
+    // Create a promise that will be resolved when pending orders are cleared
+    let wakeUpResolver: (() => void) | null = null;
+    const wakeUpPromise = new Promise<void>((resolve) => {
+      wakeUpResolver = resolve;
+    });
+
+    // Register as a waiter for this symbol (Event Bus will wake up)
+    if (wakeUpResolver) {
+      if (!this.pendingOrderWaiters.has(symbol)) {
+        this.pendingOrderWaiters.set(symbol, []);
+      }
+      this.pendingOrderWaiters.get(symbol)!.push(wakeUpResolver);
+    }
 
     while (Date.now() - startTime < timeoutMs) {
+      // Check immediately
       const hasPending = await this.hasPendingOrders(symbol);
       if (!hasPending) {
+        // Clean up waiter
+        if (wakeUpResolver) {
+          const waiters = this.pendingOrderWaiters.get(symbol);
+          if (waiters) {
+            const index = waiters.indexOf(wakeUpResolver);
+            if (index > -1) {
+              waiters.splice(index, 1);
+            }
+            if (waiters.length === 0) {
+              this.pendingOrderWaiters.delete(symbol);
+            }
+          }
+        }
+
         logWithContext(LogLevel.Info, "All pending orders cleared", {
           symbol,
           waitTime: Date.now() - startTime,
-          method: this.useWebSocket
-            ? "WebSocket (real-time)"
-            : "REST API polling",
+          method: "Event Bus (instant) or REST API polling",
         });
         return true;
       }
+
+      // Wait for either wake-up (Event Bus) or timeout (fallback/polling)
+      await Promise.race([
+        wakeUpPromise,
+        new Promise((resolve) => setTimeout(resolve, checkInterval)),
+      ]);
 
       // Retry unfilled orders
       const queue = this.processor.getQueue(symbol);
@@ -534,11 +551,13 @@ export class QueueManager {
             symbol
           );
           if (orderStatus.filled) {
-            this.markOrderFilled(symbol, request.orderId);
+            const filledPrice = orderStatus.filledPrice;
+            this.markOrderFilled(symbol, request.orderId, filledPrice);
             logWithContext(LogLevel.Info, "Pending order filled and marked", {
               symbol,
               orderId: request.orderId,
               side: request.orderSide,
+              filledPrice: filledPrice?.toFixed(2),
             });
             break;
           }
@@ -566,7 +585,8 @@ export class QueueManager {
                   }
                 );
               },
-              (sym, oid) => this.markOrderFilled(sym, oid),
+              (sym, oid, filledPrice) =>
+                this.markOrderFilled(sym, oid, filledPrice),
               (sym, oid) => this.markOrderCanceled(sym, oid)
             );
           }
@@ -621,20 +641,17 @@ export class QueueManager {
       if (!request.orderId || !request.orderParams) continue;
 
       try {
-        // When WebSocket is active, skip REST API check - WebSocket already handles fill detection
-        // Only check via REST if WebSocket is not available (fallback)
-        if (!this.useWebSocket) {
-          const orderStatus = await this.orderStatusChecker.checkOrderStatus(
-            request.orderId,
-            symbol
-          );
-          if (orderStatus.filled) {
-            this.markOrderFilled(symbol, request.orderId);
-            continue;
-          }
+        // Event Bus handles fill detection via WebSocket
+        // Use REST API as fallback to check order status
+        const orderStatus = await this.orderStatusChecker.checkOrderStatus(
+          request.orderId,
+          symbol
+        );
+        if (orderStatus.filled) {
+          const filledPrice = orderStatus.filledPrice;
+          this.markOrderFilled(symbol, request.orderId, filledPrice);
+          continue;
         }
-        // If WebSocket is active, trust that it will notify us of fills
-        // We only need to retry unfilled orders here
 
         // Check if we can retry this order
         if (

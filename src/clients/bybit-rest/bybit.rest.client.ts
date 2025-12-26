@@ -209,7 +209,17 @@ export class BybitClient {
    */
   async placeOrder(params: PlaceOrderParams): Promise<OrderResult> {
     try {
-      const result = await this.client.submitOrder({
+      const submitParams: {
+        category: typeof BYBIT_CATEGORY_LINEAR;
+        symbol: string;
+        side: string;
+        orderType: string;
+        qty: string;
+        price?: string;
+        stopLoss?: string;
+        takeProfit?: string;
+        orderLinkId?: string;
+      } = {
         category: BYBIT_CATEGORY_LINEAR,
         symbol: params.symbol,
         side: params.side,
@@ -218,7 +228,14 @@ export class BybitClient {
         price: params.price ? String(params.price) : undefined,
         stopLoss: params.stopLoss ? String(params.stopLoss) : undefined,
         takeProfit: params.takeProfit ? String(params.takeProfit) : undefined,
-      });
+      };
+
+      // Add clientOrderId (orderLinkId in Bybit API) for idempotency
+      if (params.clientOrderId) {
+        submitParams.orderLinkId = params.clientOrderId;
+      }
+
+      const result = await this.client.submitOrder(submitParams as any);
 
       if (result.retCode === BYBIT_SUCCESS_CODE) {
         const orderData = result.result as SubmitOrderData;

@@ -7,11 +7,7 @@ import type { PlaceOrderParams, OrderStatusResponse } from "../../core/types";
 import { OrderSide, OrderType as OrderTypeEnum } from "../../core/types";
 import { logWithContext } from "../../infrastructure/logger/logger";
 import { LogLevel } from "../../infrastructure/logger/logger.types";
-import type {
-  IOrderOperations,
-  IOrderStatusChecker,
-  IWebSocketService,
-} from "./queue.interfaces";
+import type { IOrderOperations, IOrderStatusChecker } from "./queue.interfaces";
 import type { QueuedRequest } from "./queue.types";
 
 export interface RetryConfig {
@@ -20,13 +16,19 @@ export interface RetryConfig {
   successCode: number;
 }
 
+export type MarkFilledCallback = (
+  symbol: string,
+  orderId: string,
+  filledPrice?: number
+) => void;
+export type MarkCanceledCallback = (symbol: string, orderId: string) => void;
+
 /**
  * Manages retry logic for unfilled orders
  */
 export class OrderRetryManager {
   private orderOperations?: IOrderOperations;
   private orderStatusChecker?: IOrderStatusChecker;
-  private wsService?: IWebSocketService;
   private readonly config: RetryConfig;
   private readonly lastRetryTime: Map<string, number> = new Map();
   private readonly retryInProgress: Set<string> = new Set();
@@ -49,12 +51,7 @@ export class OrderRetryManager {
     this.orderStatusChecker = checker;
   }
 
-  /**
-   * Set WebSocket service dependency
-   */
-  setWebSocketService(service?: IWebSocketService): void {
-    this.wsService = service;
-  }
+  // WebSocket updates handled via Event Bus - no direct service needed
 
   /**
    * Check if an order can be retried
@@ -98,8 +95,8 @@ export class OrderRetryManager {
     orderId: string,
     orderParams: PlaceOrderParams,
     updateRequestCallback: (newOrderId: string) => void,
-    markFilledCallback: (symbol: string, orderId: string) => void,
-    markCanceledCallback: (symbol: string, orderId: string) => void
+    markFilledCallback: MarkFilledCallback,
+    markCanceledCallback: MarkCanceledCallback
   ): Promise<boolean> {
     const retryKey = `${symbol}:${orderId}`;
 
@@ -139,7 +136,8 @@ export class OrderRetryManager {
         symbol
       );
       if (orderStatus.filled) {
-        markFilledCallback(symbol, orderId);
+        const filledPrice = orderStatus.filledPrice;
+        markFilledCallback(symbol, orderId, filledPrice);
         return true;
       }
 
@@ -220,40 +218,7 @@ export class OrderRetryManager {
         updateRequestCallback(newOrderId);
         this.lastRetryTime.set(newOrderId, Date.now());
 
-        // Subscribe to WebSocket updates for new order
-        if (this.wsService) {
-          this.wsService.subscribeToOrder(newOrderId, (event) => {
-            if (event.filled) {
-              logWithContext(
-                LogLevel.Info,
-                "Retried order filled via WebSocket",
-                {
-                  symbol,
-                  orderId: newOrderId,
-                  status: event.status,
-                  filledQty: event.filledQty,
-                  avgPrice: event.avgPrice,
-                }
-              );
-              markFilledCallback(symbol, newOrderId);
-            } else if (
-              event.status === "Cancelled" ||
-              event.status === "Rejected" ||
-              event.status === "Canceled"
-            ) {
-              markCanceledCallback(symbol, newOrderId);
-              logWithContext(
-                LogLevel.Info,
-                "Retried order canceled/rejected via WebSocket",
-                {
-                  symbol,
-                  orderId: newOrderId,
-                  status: event.status,
-                }
-              );
-            }
-          });
-        }
+        // WebSocket updates handled via Event Bus - LimitOrderExecutor will process them
 
         logWithContext(LogLevel.Info, "Order retried successfully", {
           symbol,
