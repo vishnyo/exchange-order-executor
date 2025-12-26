@@ -36,7 +36,7 @@ export async function placeOrderRequest(
   try {
     logWithContext(LogLevel.Info, "Placing order request", {
       symbol: params.symbol,
-      side: params.side,
+      side: params.action,
       orderType: params.orderType,
       quantity: params.quantity,
       price: params.price,

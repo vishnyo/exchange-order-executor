@@ -23,7 +23,7 @@ function sanitizeData(obj: unknown): unknown {
     "apiSecret",
     "api_key",
     "api_secret",
-    "webhook_token",
+    "webhookToken",
     "webhook_secret",
     "secret",
     "token",
@@ -49,9 +49,6 @@ function sanitizeData(obj: unknown): unknown {
   return sanitized;
 }
 
-/**
- * Create logger instance with structured logging
- */
 export const logger = winston.createLogger({
   level:
     process.env.LOG_LEVEL ||

@@ -4,7 +4,7 @@
  */
 
 import type { PlaceOrderParams, OrderStatusResponse } from "../../core/types";
-import { OrderSide, OrderType as OrderTypeEnum } from "../../core/types";
+import { Action, OrderType as OrderTypeEnum } from "../../core/types";
 import { logWithContext } from "../../infrastructure/logger/logger";
 import { LogLevel } from "../../infrastructure/logger/logger.types";
 import type { IOrderOperations, IOrderStatusChecker } from "./queue.interfaces";
@@ -178,7 +178,7 @@ export class OrderRetryManager {
       const newPrice = this.calculatePriceWithOffset(
         currentPrice,
         priceOffset,
-        orderParams.side,
+        orderParams.action,
         instrumentInfo?.tickSize
       );
 
@@ -188,7 +188,7 @@ export class OrderRetryManager {
         {
           symbol,
           originalOrderId: orderId,
-          side: orderParams.side,
+          side: orderParams.action,
           quantity: orderParams.quantity,
           originalPrice: orderParams.price,
           newPrice: newPrice.toFixed(2),
@@ -245,14 +245,14 @@ export class OrderRetryManager {
   private calculatePriceWithOffset(
     currentPrice: number,
     priceOffset: number,
-    side: OrderSide,
+    action: Action,
     tickSize?: string
   ): number {
     // For Buy orders, increase price (more aggressive)
     // For Sell orders, decrease price (more aggressive)
     const offsetAmount = currentPrice * priceOffset;
     let newPrice: number;
-    if (side === OrderSide.Buy) {
+    if (action === Action.Buy) {
       newPrice = currentPrice + offsetAmount;
     } else {
       newPrice = currentPrice - offsetAmount;

@@ -4,7 +4,6 @@
  * Защищает от фантомных позиций и невалидных переходов
  */
 
-import { OrderStatus } from "../../core/types";
 import { LogLevel } from "../../infrastructure/logger/logger.types";
 import { logWithContext } from "../../infrastructure/logger/logger";
 
@@ -27,8 +26,14 @@ export enum OrderState {
  */
 const VALID_TRANSITIONS: Map<OrderState, Set<OrderState>> = new Map([
   [OrderState.NEW, new Set([OrderState.PLACING, OrderState.FAILED])],
-  [OrderState.PLACING, new Set([OrderState.OPEN, OrderState.REJECTED, OrderState.FAILED])],
-  [OrderState.OPEN, new Set([OrderState.PARTIAL, OrderState.FILLED, OrderState.CANCELED])],
+  [
+    OrderState.PLACING,
+    new Set([OrderState.OPEN, OrderState.REJECTED, OrderState.FAILED]),
+  ],
+  [
+    OrderState.OPEN,
+    new Set([OrderState.PARTIAL, OrderState.FILLED, OrderState.CANCELED]),
+  ],
   [OrderState.PARTIAL, new Set([OrderState.FILLED, OrderState.CANCELED])],
   // Финальные состояния - нельзя перейти из них
   [OrderState.FILLED, new Set()],
@@ -51,7 +56,11 @@ export interface OrderStateData {
   filledPrice?: number;
   error?: string;
   // История переходов для отладки
-  stateHistory: Array<{ state: OrderState; timestamp: number; reason?: string }>;
+  stateHistory: Array<{
+    state: OrderState;
+    timestamp: number;
+    reason?: string;
+  }>;
 }
 
 /**
@@ -90,11 +99,7 @@ export class OrderStateMachine {
   /**
    * Переход в новое состояние с валидацией
    */
-  transition(
-    orderKey: string,
-    newState: OrderState,
-    reason?: string
-  ): boolean {
+  transition(orderKey: string, newState: OrderState, reason?: string): boolean {
     const data = this.orders.get(orderKey);
     if (!data) {
       logWithContext(LogLevel.Warn, "Order not found in state machine", {
@@ -230,9 +235,7 @@ export class OrderStateMachine {
   /**
    * Маппинг OrderStatus от биржи в OrderState
    */
-  static mapExchangeStatusToState(
-    exchangeStatus: string
-  ): OrderState | null {
+  static mapExchangeStatusToState(exchangeStatus: string): OrderState | null {
     const statusUpper = exchangeStatus.toUpperCase();
     switch (statusUpper) {
       case "NEW":
@@ -307,4 +310,3 @@ export class OrderStateMachine {
 
 // Singleton instance
 export const orderStateMachine = new OrderStateMachine();
-

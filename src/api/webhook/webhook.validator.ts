@@ -1,63 +1,180 @@
 import { Request } from "express";
-import crypto from "crypto";
+import type { WebhookPayload } from "../../core/types";
+import {
+  validateAction,
+  validateSymbol,
+  validateQuantity,
+  validatePrice,
+  validateOrderType,
+} from "../validators/validators";
+import { Action, OrderType } from "../../core/types";
+import { loadEnvironment } from "../../utils/envLoader";
+
+loadEnvironment();
+
+const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || "";
+const isDemoTrading = process.env.BYBIT_DEMO_TRADING === "true";
+
+export enum WebhookValidationError {
+  NO_DATA = "NO_DATA",
+  INVALID_SECRET = "INVALID_SECRET",
+  INVALID_ACTION = "INVALID_ACTION",
+  INVALID_SYMBOL = "INVALID_SYMBOL",
+  INVALID_QUANTITY = "INVALID_QUANTITY",
+  INVALID_ORDER_TYPE = "INVALID_ORDER_TYPE",
+  MISSING_PRICE = "MISSING_PRICE",
+  INVALID_PRICE = "INVALID_PRICE",
+}
+
+export interface WebhookValidationResult {
+  valid: boolean;
+  webhookValidationError?: WebhookValidationError;
+  normalizedData?: {
+    action: Action;
+    symbol: string;
+    quantity?: number;
+    price?: number;
+    orderType: OrderType;
+  };
+}
 
 /**
- * Validates webhook requests using multiple methods:
- * 1. Token in request body (works with TradingView) - checks `webhook_token` field
- * 2. HMAC signature in headers (for other webhook sources)
- *
- * @param req - Express request object
- * @param secret - Webhook secret/token. Required in production!
- * @param allowMissingSecret - If true, allows requests when secret is not configured (INSECURE - only for development)
- * @returns true if validation passes, false otherwise
+ * Get error message from webhook validation error
+ * @param webhookValidationError - Webhook validation error
+ * @returns Error message string
  */
-export function validateWebhook(
-  req: Request,
-  secret?: string,
-  allowMissingSecret = false
-): boolean {
-  // In production, require secret. In development/demo, allow missing secret if explicitly allowed
-  const isProduction = process.env.NODE_ENV === "production";
+export function getErrorMessage(
+  webhookValidationError: WebhookValidationError
+): string {
+  const errorMessages: Record<WebhookValidationError, string> = {
+    [WebhookValidationError.NO_DATA]: "No data received",
+    [WebhookValidationError.INVALID_SECRET]: "Invalid webhook secret",
+    [WebhookValidationError.INVALID_ACTION]: "Invalid action",
+    [WebhookValidationError.INVALID_SYMBOL]: "Invalid symbol",
+    [WebhookValidationError.INVALID_QUANTITY]: "Invalid quantity",
+    [WebhookValidationError.INVALID_ORDER_TYPE]: "Invalid order type",
+    [WebhookValidationError.MISSING_PRICE]:
+      "price is required for Limit orders",
+    [WebhookValidationError.INVALID_PRICE]: "Invalid price",
+  };
 
-  if (!secret) {
-    // In production, always require secret
-    if (isProduction) {
-      return false;
-    }
-    // In demo/development, only allow if explicitly permitted
-    return allowMissingSecret;
+  return errorMessages[webhookValidationError] || "Validation error";
+}
+
+export function validateWebhook(req: Request): WebhookValidationResult {
+  // 1. Check if request body exists
+  const data = req.body as WebhookPayload;
+  if (!data) {
+    return {
+      valid: false,
+      webhookValidationError: WebhookValidationError.NO_DATA,
+    };
   }
 
-  // Method 1: Token in request body (TradingView compatible)
-  // TradingView can include a token in the JSON body
-  const bodyToken = (req.body as { webhook_token?: string })?.webhook_token;
-  if (bodyToken && bodyToken === secret) {
-    return true;
-  }
-
-  // Method 2: HMAC signature in headers (for other webhook sources)
-  const signature =
-    req.headers["x-signature"] || req.headers["x-webhook-signature"];
-
-  if (signature) {
-    // Create HMAC signature from request body
-    const bodyString = JSON.stringify(req.body);
-    const expectedSignature = crypto
-      .createHmac("sha256", secret)
-      .update(bodyString)
-      .digest("hex");
-
-    // Compare signatures (use timing-safe comparison)
-    try {
-      return crypto.timingSafeEqual(
-        Buffer.from(signature as string),
-        Buffer.from(expectedSignature)
-      );
-    } catch {
-      return false;
+  // 2. Validate authentication
+  if (!isDemoTrading) {
+    const bodyToken = req.body?.webhookToken;
+    if (!bodyToken || bodyToken !== WEBHOOK_SECRET) {
+      return {
+        valid: false,
+        webhookValidationError: WebhookValidationError.INVALID_SECRET,
+      };
     }
   }
 
-  // If neither method provided a valid token/signature, reject
-  return false;
+  // 3. Validate and normalize action
+
+  const actionValidation = validateAction(data?.action);
+  if (!actionValidation.valid) {
+    return {
+      valid: false,
+      webhookValidationError: WebhookValidationError.INVALID_ACTION,
+    };
+  }
+
+  // 4. Validate and normalize symbol
+  let symbol = (data.symbol || "").toUpperCase();
+  if (symbol.endsWith(".P")) {
+    symbol = symbol.replace(/\.P$/, "");
+  }
+  const symbolValidation = validateSymbol(symbol);
+  if (!symbolValidation.valid) {
+    return {
+      valid: false,
+      webhookValidationError: WebhookValidationError.INVALID_SYMBOL,
+    };
+  }
+
+  // 5. Validate quantity (required for buy/sell, not for close)
+  let quantity: number | undefined;
+  if (req.body.action === Action.Buy || req.body.action === Action.Sell) {
+    const rawQuantity =
+      data.quantity !== undefined
+        ? typeof data.quantity === "string"
+          ? parseFloat(data.quantity)
+          : data.quantity
+        : undefined;
+
+    const quantityValidation = validateQuantity(rawQuantity);
+    if (!quantityValidation.valid) {
+      return {
+        valid: false,
+        webhookValidationError: WebhookValidationError.INVALID_QUANTITY,
+      };
+    }
+    quantity = rawQuantity;
+  }
+
+  // 6. Validate and normalize order type
+  const orderTypeValidation = validateOrderType(req.body.orderType);
+  if (!orderTypeValidation.valid) {
+    return {
+      valid: false,
+      webhookValidationError: WebhookValidationError.INVALID_ORDER_TYPE,
+    };
+  }
+
+  // 7. Validate price (required for Limit orders)
+  let price: number | undefined;
+  if (req.body.orderType === OrderType.Limit) {
+    const rawPrice =
+      data.price !== undefined
+        ? typeof data.price === "string"
+          ? parseFloat(data.price)
+          : data.price
+        : undefined;
+
+    if (rawPrice === undefined) {
+      return {
+        valid: false,
+        webhookValidationError: WebhookValidationError.MISSING_PRICE,
+      };
+    }
+
+    const priceValidation = validatePrice(rawPrice);
+    if (!priceValidation.valid) {
+      return {
+        valid: false,
+        webhookValidationError: WebhookValidationError.INVALID_PRICE,
+      };
+    }
+    price = rawPrice;
+  }
+
+  // Normalize orderType to OrderType enum
+  const normalizedOrderType =
+    req.body.orderType?.toLowerCase() === "limit"
+      ? OrderType.Limit
+      : OrderType.Market;
+
+  return {
+    valid: true,
+    normalizedData: {
+      action: req.body.action,
+      symbol,
+      quantity,
+      price,
+      orderType: normalizedOrderType,
+    },
+  };
 }

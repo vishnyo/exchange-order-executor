@@ -6,14 +6,9 @@ export enum OrderType {
   Limit = "Limit",
 }
 
-export enum OrderSide {
+export enum Action {
   Buy = "Buy",
   Sell = "Sell",
-}
-
-export enum Action {
-  Buy = "buy",
-  Sell = "sell",
   Close = "close",
 }
 
@@ -41,7 +36,7 @@ export enum OrderStatus {
 // Order Types (shared)
 export interface PlaceOrderParams {
   symbol: string;
-  side: OrderSide;
+  action: Action;
   orderType: OrderType;
   quantity: number;
   price?: number;
@@ -127,28 +122,24 @@ export interface TradingViewPlaceholders {
 }
 
 // Webhook Types
-export interface WebhookPayload extends Partial<TradingViewPlaceholders> {
+export interface WebhookPayload {
   // Standard format fields
   action?: Action | string; // "buy", "sell", or "close" (string for backward compatibility)
   symbol?: string; // Trading pair symbol (e.g., "BTCUSDT", "ETHUSDT")
-  quantity?: number; // Order quantity (standard format)
-  order_type?: OrderType | string; // Order type (string for backward compatibility)
-  price?: number; // Limit price (optional, required for Limit orders)
-  stop_loss?: number; // Stop loss price
-  take_profit?: number; // Take profit price
-
-  // TradingView format support (alternative to standard format)
-  side?: string; // "buy" or "sell" (TradingView format, maps to action)
-  qty?: string | number; // TradingView format for quantity (maps to quantity)
+  quantity?: number | string; // Order quantity (standard format)
+  orderType?: OrderType | string; // Order type
+  price?: number | string; // Limit price (optional, required for Limit orders)
+  stopLoss?: number; // Stop loss price
+  takeProfit?: number; // Take profit price
 
   // Security: Webhook token for authentication (required if WEBHOOK_SECRET is set)
-  webhook_token?: string; // Token to authenticate webhook requests
+  webhookToken?: string; // Token to authenticate webhook requests
 
-  // Limit order retry options (snake_case for webhook compatibility)
-  limit_order_retry?: {
+  // Limit order retry options
+  limitOrderRetry?: {
     enabled?: boolean; // Enable retry logic (default: true)
-    check_delay_ms?: number; // Delay before checking if order filled (default: 5000ms)
-    price_offset?: number; // Price offset as percentage (default: 0.0001 = 0.01%)
+    checkDelayMs?: number; // Delay before checking if order filled (default: 5000ms)
+    priceOffset?: number; // Price offset as percentage (default: 0.0001 = 0.01%)
   };
 }
 

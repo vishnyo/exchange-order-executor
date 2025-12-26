@@ -5,7 +5,7 @@
 import { OrderRetryManager } from "./order-retry.manager";
 import type { IOrderOperations, IOrderStatusChecker } from "./queue.interfaces";
 import type { QueuedRequest } from "./queue.types";
-import { QueueStatus, OrderType, OrderSide } from "../../core/types";
+import { QueueStatus, OrderType, Action } from "../../core/types";
 
 describe("OrderRetryManager", () => {
   let retryManager: OrderRetryManager;
@@ -47,7 +47,7 @@ describe("OrderRetryManager", () => {
         status: QueueStatus.Completed,
         orderParams: {
           symbol: "BTCUSDT",
-          side: OrderSide.Buy,
+          action: Action.Buy,
           orderType: OrderType.Limit,
           quantity: 0.001,
           price: 50000,
@@ -67,7 +67,7 @@ describe("OrderRetryManager", () => {
         status: QueueStatus.Completed,
         orderParams: {
           symbol: "BTCUSDT",
-          side: OrderSide.Buy,
+          action: Action.Buy,
           orderType: OrderType.Market,
           quantity: 0.001,
         },
@@ -85,7 +85,7 @@ describe("OrderRetryManager", () => {
         status: QueueStatus.Completed,
         orderParams: {
           symbol: "BTCUSDT",
-          side: OrderSide.Buy,
+          action: Action.Buy,
           orderType: OrderType.Limit,
           quantity: 0.001,
           price: 50000,
@@ -138,7 +138,7 @@ describe("OrderRetryManager", () => {
     const orderId = "order1";
     const orderParams = {
       symbol,
-      side: OrderSide.Buy,
+      action: Action.Buy,
       orderType: OrderType.Limit,
       quantity: 0.001,
       price: 50000,
@@ -152,7 +152,9 @@ describe("OrderRetryManager", () => {
       });
       mockOrderOperations.cancelOrder.mockResolvedValue({ success: true });
       mockOrderOperations.getCurrentPrice.mockResolvedValue(51000);
-      mockOrderOperations.getInstrumentInfo.mockResolvedValue({ tickSize: "1" });
+      mockOrderOperations.getInstrumentInfo.mockResolvedValue({
+        tickSize: "1",
+      });
       mockOrderOperations.placeOrder.mockResolvedValue({
         success: true,
         orderId: "order2",
@@ -211,7 +213,9 @@ describe("OrderRetryManager", () => {
         error: "Cancel failed",
       });
       mockOrderOperations.getCurrentPrice.mockResolvedValue(51000);
-      mockOrderOperations.getInstrumentInfo.mockResolvedValue({ tickSize: "1" });
+      mockOrderOperations.getInstrumentInfo.mockResolvedValue({
+        tickSize: "1",
+      });
       mockOrderOperations.placeOrder.mockResolvedValue({
         success: true,
         orderId: "order2",
@@ -259,9 +263,14 @@ describe("OrderRetryManager", () => {
       });
       mockOrderOperations.cancelOrder.mockResolvedValue({ success: true });
       mockOrderOperations.getCurrentPrice.mockResolvedValue(51000);
-      mockOrderOperations.getInstrumentInfo.mockResolvedValue({ tickSize: "1" });
+      mockOrderOperations.getInstrumentInfo.mockResolvedValue({
+        tickSize: "1",
+      });
       mockOrderOperations.placeOrder.mockImplementation(
-        () => new Promise<import("../../core/types").OrderResult>((resolve) => setTimeout(() => resolve({ success: true, orderId: "order2" }), 100))
+        () =>
+          new Promise<import("../../core/types").OrderResult>((resolve) =>
+            setTimeout(() => resolve({ success: true, orderId: "order2" }), 100)
+          )
       );
 
       // Start two concurrent retries
@@ -300,4 +309,3 @@ describe("OrderRetryManager", () => {
     });
   });
 });
-

@@ -1,13 +1,10 @@
 import express, { Request, Response } from "express";
-import dotenv from "dotenv";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
-// Using official bybit-api SDK (handles authentication automatically)
 import { BybitClient } from "./clients/bybit-rest/bybit.rest.client";
 import { OrderService } from "./services/order/order.service";
 import { WebSocketService } from "./clients/bybit-websocket/bybit.websocket.client";
 import { LimitOrderExecutor } from "./services/order/limit-order-executor";
-import { ReconciliationService } from "./services/order/reconciliation.service";
 import {
   orderEventBus,
   OrderLifecycleEvent,
@@ -18,23 +15,22 @@ import {
   closePositionRequest,
   checkOrderStatusRequest,
 } from "./services/request/request.service";
-import { validateWebhook } from "./api/webhook/webhook.validator";
+import {
+  validateWebhook,
+  getErrorMessage,
+} from "./api/webhook/webhook.validator";
 import type {
   WebhookPayload,
   SimpleError,
   PlaceOrderParams,
 } from "./core/types";
-import { OrderType, OrderSide, Action, TradingMode } from "./core/types";
+import { OrderType, Action, TradingMode } from "./core/types";
 import { LogLevel } from "./infrastructure/logger/logger.types";
 import { setupSwagger } from "./api/swagger";
-import { resolve } from "path";
 import { logger, logWithContext } from "./infrastructure/logger/logger";
-import {
-  validateSymbol,
-  validateQuantity,
-  validatePrice,
-  validateAction,
-} from "./api/validators/validators";
+import { loadEnvironment } from "./utils/envLoader";
+import { setupNodeProcessHandlers } from "./utils/nodeProcessHandlers";
+import { errorCodeToStatusCode } from "./utils/errorCodeToStatusCode";
 import {
   RATE_LIMIT_WINDOW_MS,
   RATE_LIMIT_MAX_REQUESTS,
@@ -50,81 +46,16 @@ import {
   OrderStatusCheckerAdapter,
   OrderOperationsAdapter,
 } from "./services/queue/queue.adapters";
+import { idempotencyManager } from "./services/order/idempotency-manager";
 
-// Determine which .env file to load
-// Demo mode: .env.demo
-// Production (default): .env
-const ENV_FILE =
-  process.env.NODE_ENV === "demo" || process.argv.includes("--demo")
-    ? ".env.demo"
-    : ".env";
-
-// Load environment variables
-const envPath = resolve(process.cwd(), ENV_FILE);
-const envLoaded = dotenv.config({ path: envPath, override: true });
-
-if (envLoaded.error) {
-  logger.warn(
-    `Warning: Could not load ${ENV_FILE}: ${envLoaded.error.message}`
-  );
-} else {
-  logger.info(`Loaded environment from: ${ENV_FILE}`);
-  // Log which environment is active
-  const isDemoTrading = process.env.BYBIT_DEMO_TRADING === "true";
-  const mode = isDemoTrading ? "DEMO_TRADING" : "PRODUCTION";
-  logger.info(`Environment mode: ${mode}`);
-}
-
-// Global error handlers (must be set up early)
-process.on("unhandledRejection", (reason, promise) => {
-  logger.error("Unhandled Rejection", {
-    reason,
-    promise: promise.toString(),
-    stack: reason instanceof Error ? reason.stack : undefined,
-  });
-});
-
-process.on("uncaughtException", (error) => {
-  logger.error("Uncaught Exception", {
-    error: error.message,
-    stack: error.stack,
-  });
-  // Give logger time to flush, then exit
-  setTimeout(() => {
-    process.exit(1);
-  }, 1000);
-});
-
-// Graceful shutdown - disconnect WebSocket
-process.on("SIGTERM", async () => {
-  logWithContext(
-    LogLevel.Info,
-    "SIGTERM received, shutting down gracefully",
-    {}
-  );
-  await wsService.disconnect();
-  process.exit(0);
-});
-
-process.on("SIGINT", async () => {
-  logWithContext(
-    LogLevel.Info,
-    "SIGINT received, shutting down gracefully",
-    {}
-  );
-  await wsService.disconnect();
-  process.exit(0);
-});
+loadEnvironment();
 
 const app = express();
 
-// Security middleware
 app.use(helmet());
 
-// Body parsing
 app.use(express.json({ limit: EXPRESS_BODY_PARSER_LIMIT }));
 
-// Rate limiting for webhook endpoint
 const webhookRateLimiter = rateLimit({
   windowMs: RATE_LIMIT_WINDOW_MS,
   max: RATE_LIMIT_MAX_REQUESTS,
@@ -135,24 +66,19 @@ const webhookRateLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-// Setup Swagger documentation (only shows /webhook endpoint now)
 setupSwagger(app);
 
-// Determine environment mode
 const isDemoTrading = process.env.BYBIT_DEMO_TRADING === "true";
 
-// Use API keys from the loaded .env file
 const apiKey = process.env.BYBIT_API_KEY || "";
 const apiSecret = process.env.BYBIT_API_SECRET || "";
 
-// Initialize Bybit client
 const bybitClient = new BybitClient({
   apiKey,
   apiSecret,
   demoTrading: isDemoTrading,
 });
 
-// Initialize order service
 const orderService = new OrderService(bybitClient);
 
 // Create request service config
@@ -161,19 +87,7 @@ const requestServiceConfig = {
   orderService,
 };
 
-const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
 const PORT = parseInt(process.env.PORT || String(DEFAULT_PORT), 10);
-
-// Security warning: Check if webhook secret is set in production
-const isProduction = process.env.NODE_ENV === "production";
-if (isProduction && !WEBHOOK_SECRET) {
-  logger.error(
-    "CRITICAL: WEBHOOK_SECRET is not set in production! Webhook endpoint is OPEN to anyone!"
-  );
-  logger.error(
-    "Set WEBHOOK_SECRET in your .env file and include it in your TradingView webhook payload as 'webhook_token'"
-  );
-}
 
 // Configure queue manager with order status checkers (using adapter for function-based API)
 const orderStatusChecker = new OrderStatusCheckerAdapter(
@@ -216,10 +130,13 @@ const wsService = new WebSocketService({
   demoTrading: isDemoTrading,
 });
 
-// WebSocket updates are handled via Event Bus - no adapter needed
+setupNodeProcessHandlers({
+  onShutdown: async () => {
+    await wsService.disconnect();
+  },
+});
 
 // Initialize LimitOrderExecutor (Event-Driven, Single-Writer)
-// Это единственный executor для обработки ордеров согласно best practices
 const limitOrderExecutor = new LimitOrderExecutor(bybitClient, orderService);
 
 // Setup event handlers for order lifecycle events
@@ -242,6 +159,14 @@ orderEventBus.onAllLifecycleEvents((event, data) => {
     if (data.clientOrderId && data.clientOrderId !== data.orderId) {
       orderStateMachine.removeOrder(data.clientOrderId);
     }
+
+    // Log order filled with number for visibility
+    logWithContext(LogLevel.Info, "✅ Order filled", {
+      symbol: data.symbol,
+      orderId: data.orderId,
+      filledPrice: data.filledPrice?.toFixed(2),
+      note: "Check queue logs for order number",
+    });
   } else if (event === OrderLifecycleEvent.ORDER_CANCELED) {
     queueManager.markOrderCanceled(data.symbol, data.orderId);
     // Очистить таймаут перед удалением из state machine
@@ -273,233 +198,59 @@ wsService.connect().catch((error: unknown) => {
   );
 });
 
-// Reconciliation on startup (after WebSocket connection attempt)
-// This syncs state machine with exchange state
-const reconciliationService = new ReconciliationService(orderStatusChecker);
-// Run reconciliation in background after a short delay to allow WebSocket to connect
-// Note: Reconciliation will run for symbols that have active orders
-// For now, we'll skip automatic reconciliation on startup to avoid unnecessary API calls
-// It can be triggered manually if needed
-// setTimeout(async () => {
-//   try {
-//     // Get all symbols that have active orders in state machine
-//     const activeOrders = orderStateMachine.getActiveOrders();
-//     const activeSymbols = Array.from(new Set(activeOrders.map(o => o.symbol)));
-//
-//     if (activeSymbols.length > 0) {
-//       logWithContext(LogLevel.Info, "Starting reconciliation with exchange", {
-//         symbolsCount: activeSymbols.length,
-//       });
-//       await reconciliationService.reconcileAllSymbols(activeSymbols);
-//     }
-//   } catch (error) {
-//     logWithContext(LogLevel.Error, "Reconciliation failed", {
-//       error: error instanceof Error ? error.message : String(error),
-//     });
-//   }
-// }, 5000); // Wait 5 seconds for WebSocket to connect
-
-// All endpoints disabled except /webhook
-// Health, WebSocket status, verify, and trade endpoints removed for security
-
-/**
- * @swagger
- * /webhook:
- *   post:
- *     summary: Receive TradingView webhook and execute trades on Bybit
- *     tags: [Webhook]
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             $ref: '#/components/schemas/WebhookPayload'
- *           examples:
- *             buyMarket:
- *               summary: Buy order (Market)
- *               value:
- *                 action: "buy"
- *                 symbol: "BTCUSDT"
- *                 quantity: 0.001
- *                 order_type: "Market"
- *             buyLimit:
- *               summary: Buy order (Limit with stop loss and take profit)
- *               value:
- *                 action: "buy"
- *                 symbol: "BTCUSDT"
- *                 quantity: 0.001
- *                 order_type: "Limit"
- *                 price: 50000
- *                 stop_loss: 49000
- *                 take_profit: 51000
- *             buyLimitWithRetry:
- *               summary: Buy order (Limit with retry configuration)
- *               value:
- *                 action: "buy"
- *                 symbol: "ETHUSDT"
- *                 quantity: 0.1
- *                 order_type: "Limit"
- *                 price: 3000
- *                 limit_order_retry:
- *                   enabled: true
- *                   check_delay_ms: 5000
- *                   price_offset: 0.0001
- *             buyLimitNoRetry:
- *               summary: Buy order (Limit without retry)
- *               value:
- *                 action: "buy"
- *                 symbol: "BTCUSDT"
- *                 quantity: 0.001
- *                 order_type: "Limit"
- *                 price: 50000
- *                 limit_order_retry:
- *                   enabled: false
- *             tradingViewFormat:
- *               summary: TradingView format (also supported)
- *               value:
- *                 side: "buy"
- *                 symbol: "BTCUSDT"
- *                 qty: "0.001"
- *                 price: "50000"
- *             tradingViewFormatWithRetry:
- *               summary: TradingView format with limit order retry
- *               value:
- *                 side: "sell"
- *                 symbol: "ETHUSDT.P"
- *                 qty: "0.1"
- *                 price: "3000"
- *                 limit_order_retry:
- *                   enabled: true
- *                   check_delay_ms: 10000
- *                   price_offset: 0.0005
- *             sell:
- *               summary: Sell order (Market)
- *               value:
- *                 action: "sell"
- *                 symbol: "ETHUSDT"
- *                 quantity: 0.1
- *                 order_type: "Market"
- *             sellLimitWithRetry:
- *               summary: Sell order (Limit with retry configuration)
- *               value:
- *                 action: "sell"
- *                 symbol: "ETHUSDT"
- *                 quantity: 0.1
- *                 order_type: "Limit"
- *                 price: 3000
- *                 limit_order_retry:
- *                   enabled: true
- *                   check_delay_ms: 5000
- *                   price_offset: 0.0001
- *             close:
- *               summary: Close position
- *               value:
- *                 action: "close"
- *                 symbol: "BTCUSDT"
- *     responses:
- *       200:
- *         description: Trade executed successfully
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/SuccessResponse'
- *       400:
- *         description: Bad request - missing or invalid parameters
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/ErrorResponse'
- *       401:
- *         description: Unauthorized - invalid webhook secret
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 error:
- *                   type: string
- *                   example: "Invalid webhook secret"
- *       500:
- *         description: Internal server error or trade execution failed
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/ErrorResponse'
- */
 app.post(
   "/webhook",
   webhookRateLimiter,
   async (req: Request, res: Response) => {
     try {
-      const data = req.body as WebhookPayload;
+      logWithContext(LogLevel.Debug, "Received webhook request");
 
-      if (!data) {
-        logWithContext(LogLevel.Warn, "Received empty webhook payload", {
-          ip: req.ip,
-        });
-        return res.status(400).json({ error: "No data received" });
-      }
-
-      logWithContext(LogLevel.Debug, "Received webhook request", {
-        hasData: !!data,
-        ip: req.ip,
-      });
-
-      // Validate webhook secret (required for security)
-      // Supports two methods:
-      // 1. Token in body: Include "webhook_token": "your_secret" in the JSON payload (TradingView compatible)
-      // 2. HMAC signature: Include X-Signature or X-Webhook-Signature header (for other webhook sources)
-      const allowMissingSecret = !isProduction && isDemoTrading;
-      if (!validateWebhook(req, WEBHOOK_SECRET, allowMissingSecret)) {
-        logWithContext(LogLevel.Warn, "Webhook validation failed", {
-          ip: req.ip,
-          hasSecret: !!WEBHOOK_SECRET,
-        });
-        return res.status(401).json({
-          error: "Invalid webhook secret",
-          hint: "Include 'webhook_token' in your request body or provide HMAC signature in headers",
-        });
-      }
-
-      if (!WEBHOOK_SECRET && !isProduction) {
-        logWithContext(
-          LogLevel.Warn,
-          "Webhook called without WEBHOOK_SECRET configured",
-          {
-            ip: req.ip,
-            note: "This is insecure and only allowed in non-production environments",
-          }
+      const validationResult = validateWebhook(req);
+      if (!validationResult.valid) {
+        const errorMessage = getErrorMessage(
+          validationResult.webhookValidationError!
         );
+
+        const toSend = {
+          errorMessage,
+          webhookValidationError: validationResult.webhookValidationError,
+          ip: req.ip,
+        };
+
+        logWithContext(LogLevel.Error, "Webhook validation failed", toSend);
+
+        const statusCode = errorCodeToStatusCode(
+          validationResult.webhookValidationError
+        );
+
+        return res.status(statusCode).json(toSend);
       }
 
-      // Support both formats: standard format and TradingView format
-      // TradingView format: {side: "buy"/"sell", qty: "0.001", symbol: "BTCUSDT.P", price: "50000", limit_order_retry: {...}}
-      // Standard format: {action: "buy", quantity: 0.001, symbol: "BTCUSDT", price: 50000, limit_order_retry: {...}}
-      const action = (data.action || data.side || "").toLowerCase();
+      // Webhook deduplication: Check if same webhook was already processed
+      const crypto = await import("crypto");
+      const payloadString = JSON.stringify(req.body);
+      const payloadHash = crypto
+        .createHash("sha256")
+        .update(payloadString)
+        .digest("hex");
 
-      // Validate action
-      const actionValidation = validateAction(action);
-      if (!actionValidation.valid) {
-        return res.status(400).json({
-          error: actionValidation.error,
+      const webhookDedup = idempotencyManager.isDuplicateWebhook(payloadHash);
+      if (webhookDedup.isDuplicate) {
+        logWithContext(LogLevel.Warn, "Duplicate webhook request rejected", {
+          payloadHash,
+          existingClientOrderId: webhookDedup.existingClientOrderId,
+          ip: req.ip,
+        });
+
+        return res.status(409).json({
+          status: "duplicate",
+          message: "This webhook was already processed",
+          existingClientOrderId: webhookDedup.existingClientOrderId,
         });
       }
 
-      // Normalize and validate symbol
-      let symbol = (data.symbol || "").toUpperCase();
-      // Remove .P suffix if present (TradingView perpetual contract notation)
-      if (symbol.endsWith(".P")) {
-        symbol = symbol.replace(/\.P$/, "");
-      }
-      const symbolValidation = validateSymbol(symbol);
-      if (!symbolValidation.valid) {
-        return res.status(400).json({
-          error: symbolValidation.error,
-        });
-      }
+      const { action, symbol } = validationResult.normalizedData!;
 
-      // Queue the order request and return immediately
-      // Orders will be placed sequentially in the background, waiting for previous orders to fill
       queueManager.queueOrderRequest(
         symbol,
         async () => {
@@ -554,10 +305,10 @@ app.post(
           }
 
           // Process the webhook request (place the order)
+          // All validations are already done, use normalized data
           const webhookResult = await processWebhookRequest(
-            data,
-            action,
-            symbol
+            req.body as WebhookPayload,
+            validationResult.normalizedData!
           );
 
           // Order tracking is already handled in processWebhookRequest
@@ -568,7 +319,6 @@ app.post(
         action
       );
 
-      // Return immediately - order is queued and will be processed in background
       return res.status(202).json({
         status: "queued",
         message:
@@ -591,82 +341,21 @@ app.post(
   }
 );
 
-/**
- * Process the actual webhook request logic
- * This is separated so it can be queued per symbol
- */
 async function processWebhookRequest(
   data: WebhookPayload,
-  action: string,
-  symbol: string
+  normalized: {
+    action: Action;
+    symbol: string;
+    quantity?: number;
+    price?: number;
+    orderType: OrderType;
+  }
 ): Promise<{ status: number; body: unknown }> {
+  // All validations are already done in validateWebhook
+  // Use normalized values
+  const { action, symbol, quantity, price, orderType } = normalized;
+
   try {
-    // Support both 'quantity' and 'qty' (TradingView uses 'qty' as string)
-    const quantity =
-      data.quantity !== undefined
-        ? typeof data.quantity === "string"
-          ? parseFloat(data.quantity)
-          : data.quantity
-        : data.qty !== undefined
-          ? typeof data.qty === "string"
-            ? parseFloat(data.qty)
-            : data.qty
-          : undefined;
-
-    // If price is provided, it's a Limit order, otherwise Market
-    // Normalize order_type to ensure consistent capitalization
-    const rawOrderType = data.order_type || OrderType.Market;
-    const normalizedOrderType =
-      rawOrderType.toLowerCase() === "limit"
-        ? OrderType.Limit
-        : OrderType.Market;
-    const orderType =
-      data.price !== undefined ? OrderType.Limit : normalizedOrderType;
-    const price =
-      data.price !== undefined
-        ? typeof data.price === "string"
-          ? parseFloat(data.price)
-          : data.price
-        : undefined;
-
-    // Validate quantity for buy/sell actions
-    if (action !== Action.Close && quantity !== undefined) {
-      const quantityValidation = validateQuantity(quantity);
-      if (!quantityValidation.valid) {
-        logWithContext(LogLevel.Warn, "Invalid quantity in webhook", {
-          symbol,
-          action,
-          quantity,
-          error: quantityValidation.error,
-        });
-        return {
-          status: 400,
-          body: {
-            error: quantityValidation.error,
-          },
-        };
-      }
-    }
-
-    // Validate price if provided
-    if (price !== undefined) {
-      const priceValidation = validatePrice(price);
-      if (!priceValidation.valid) {
-        logWithContext(LogLevel.Warn, "Invalid price in webhook", {
-          symbol,
-          action,
-          price,
-          error: priceValidation.error,
-        });
-        return {
-          status: 400,
-          body: {
-            error: priceValidation.error,
-          },
-        };
-      }
-    }
-
     // Execute trade based on action
     let result;
 
@@ -694,17 +383,16 @@ async function processWebhookRequest(
           },
         };
       }
-      // Map limit_order_retry from snake_case to camelCase if provided
-      const limitOrderRetry = data.limit_order_retry
+      const limitOrderRetry = data.limitOrderRetry
         ? {
             enabled:
-              data.limit_order_retry.enabled !== undefined
-                ? data.limit_order_retry.enabled
+              data.limitOrderRetry.enabled !== undefined
+                ? data.limitOrderRetry.enabled
                 : true,
             checkDelayMs:
-              data.limit_order_retry.check_delay_ms || DEFAULT_RETRY_DELAY_MS,
+              data.limitOrderRetry.checkDelayMs || DEFAULT_RETRY_DELAY_MS,
             priceOffset:
-              data.limit_order_retry.price_offset || DEFAULT_PRICE_OFFSET,
+              data.limitOrderRetry.priceOffset || DEFAULT_PRICE_OFFSET,
           }
         : undefined;
 
@@ -744,26 +432,26 @@ async function processWebhookRequest(
 
       result = await placeOrderRequest(requestServiceConfig, {
         symbol,
-        side: OrderSide.Buy,
+        action: Action.Buy,
         orderType,
         quantity,
         price: orderType === OrderType.Limit ? finalPrice : undefined,
-        stopLoss: data.stop_loss,
-        takeProfit: data.take_profit,
+        stopLoss: data.stopLoss,
+        takeProfit: data.takeProfit,
         limitOrderRetry,
       });
 
       // Track order IMMEDIATELY after placement (before checking if filled)
       // This ensures the next order in queue will see it as pending
       if (result.success && result.orderId) {
-        queueManager.trackOrder(symbol, action, result.orderId, OrderSide.Buy, {
+        queueManager.trackOrder(symbol, action, result.orderId, Action.Buy, {
           symbol,
-          side: OrderSide.Buy,
+          action: Action.Buy,
           orderType,
           quantity,
           price: orderType === OrderType.Limit ? finalPrice : undefined,
-          stopLoss: data.stop_loss,
-          takeProfit: data.take_profit,
+          stopLoss: data.stopLoss,
+          takeProfit: data.takeProfit,
           limitOrderRetry,
         });
 
@@ -845,17 +533,16 @@ async function processWebhookRequest(
           },
         };
       }
-      // Map limit_order_retry from snake_case to camelCase if provided
-      const limitOrderRetry = data.limit_order_retry
+      const limitOrderRetry = data.limitOrderRetry
         ? {
             enabled:
-              data.limit_order_retry.enabled !== undefined
-                ? data.limit_order_retry.enabled
+              data.limitOrderRetry.enabled !== undefined
+                ? data.limitOrderRetry.enabled
                 : true,
             checkDelayMs:
-              data.limit_order_retry.check_delay_ms || DEFAULT_RETRY_DELAY_MS,
+              data.limitOrderRetry.checkDelayMs || DEFAULT_RETRY_DELAY_MS,
             priceOffset:
-              data.limit_order_retry.price_offset || DEFAULT_PRICE_OFFSET,
+              data.limitOrderRetry.priceOffset || DEFAULT_PRICE_OFFSET,
           }
         : undefined;
 
@@ -895,34 +582,28 @@ async function processWebhookRequest(
 
       result = await placeOrderRequest(requestServiceConfig, {
         symbol,
-        side: OrderSide.Sell,
+        action: Action.Sell,
         orderType,
         quantity,
         price: orderType === OrderType.Limit ? finalPrice : undefined,
-        stopLoss: data.stop_loss,
-        takeProfit: data.take_profit,
+        stopLoss: data.stopLoss,
+        takeProfit: data.takeProfit,
         limitOrderRetry,
       });
 
       // Track order IMMEDIATELY after placement (before checking if filled)
       // This ensures the next order in queue will see it as pending
       if (result.success && result.orderId) {
-        queueManager.trackOrder(
+        queueManager.trackOrder(symbol, action, result.orderId, Action.Sell, {
           symbol,
-          action,
-          result.orderId,
-          OrderSide.Sell,
-          {
-            symbol,
-            side: OrderSide.Sell,
-            orderType,
-            quantity,
-            price: orderType === OrderType.Limit ? finalPrice : undefined,
-            stopLoss: data.stop_loss,
-            takeProfit: data.take_profit,
-            limitOrderRetry,
-          }
-        );
+          action: Action.Sell,
+          orderType,
+          quantity,
+          price: orderType === OrderType.Limit ? finalPrice : undefined,
+          stopLoss: data.stopLoss,
+          takeProfit: data.takeProfit,
+          limitOrderRetry,
+        });
 
         // For Market orders, wait for them to fill before returning
         // IMPORTANT: Do NOT remove from pending here - let the next order check see it first
@@ -981,11 +662,26 @@ async function processWebhookRequest(
     } else if (action === "close") {
       result = await closePositionRequest(requestServiceConfig, symbol);
 
+      // Register webhook as processed after successful order placement
+      // Extract clientOrderId from result.data if available, otherwise use orderId
+      const clientOrderId =
+        (result.data as { clientOrderId?: string })?.clientOrderId ||
+        result.orderId;
+      if (result.success && clientOrderId) {
+        const crypto = await import("crypto");
+        const payloadString = JSON.stringify(data);
+        const payloadHash = crypto
+          .createHash("sha256")
+          .update(payloadString)
+          .digest("hex");
+        idempotencyManager.registerWebhook(payloadHash, clientOrderId);
+      }
+
       // Track close order IMMEDIATELY after placement (before checking if filled)
       // This ensures the next order in queue will see it as pending
       if (result.success && result.orderId) {
         // Close orders are always Market orders, so no retry params needed
-        queueManager.trackOrder(symbol, action, result.orderId, OrderSide.Sell); // Close uses opposite side
+        queueManager.trackOrder(symbol, action, result.orderId, Action.Sell); // Close uses opposite side
 
         // Close orders are always Market orders (closePosition() always uses Market order type)
         // Structure matches Buy/Sell Market order handling for consistency
@@ -1109,6 +805,6 @@ app.listen(PORT, () => {
       : TradingMode.Production,
     webhookEndpoint: `${serverUrl}/webhook`,
     swaggerUI: `${serverUrl}/api-docs`,
-    hasWebhookSecret: !!WEBHOOK_SECRET,
+    hasWebhookSecret: !!process.env.WEBHOOK_SECRET,
   });
 });

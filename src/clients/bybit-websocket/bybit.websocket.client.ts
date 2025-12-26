@@ -9,14 +9,8 @@ import { LogLevel } from "../../infrastructure/logger/logger.types";
 import { logWithContext } from "../../infrastructure/logger/logger";
 import { TradingMode } from "../../core/types";
 import { BYBIT_CATEGORY_LINEAR } from "../../core/constants";
-import { orderEventBus, ExchangeEvent } from "../../services/order/order-events";
+import { orderEventBus } from "../../services/order/order-events";
 
-// OrderUpdateEvent removed - using Event Bus instead
-// All updates go through orderEventBus.emitExchangeUpdate()
-
-/**
- * WebSocket Service for real-time order status updates
- */
 export class WebSocketService {
   private wsClient: WebsocketClient | null = null;
   private isConnected: boolean = false;

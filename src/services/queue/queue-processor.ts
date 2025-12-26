@@ -49,12 +49,23 @@ export class QueueProcessor {
     onComplete?: (symbol: string) => void
   ): Promise<void> {
     // Check if already processing
-    if (this.symbolLocks.get(symbol)) {
+    // NOTE: We allow processing even if locked if there are multiple pending requests
+    // This handles the case where the current handler is waiting for an order to fill
+    // and we want to process the next order immediately after the fill
+    const isLocked = this.symbolLocks.get(symbol);
+    const queue = this.symbolQueues.get(symbol);
+    
+    if (!queue || queue.length === 0) {
       return;
     }
 
-    const queue = this.symbolQueues.get(symbol);
-    if (!queue || queue.length === 0) {
+    const pendingCount = queue.filter(
+      (req) => req.status === QueueStatus.Pending
+    ).length;
+
+    // If locked and only one pending request, wait (current handler will process it)
+    // If locked but multiple pending requests, allow processing (current handler is waiting)
+    if (isLocked && pendingCount <= 1) {
       return;
     }
 

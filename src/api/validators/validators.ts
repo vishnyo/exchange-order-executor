@@ -113,15 +113,14 @@ export function validatePrice(
 /**
  * Validate action/side
  */
-export function validateAction(action: string | undefined): ValidationResult {
+export function validateAction(action?: string): ValidationResult {
   if (!action) {
     return { valid: false, error: "Action is required" };
   }
 
-  const normalized = action.toLowerCase();
-  const validActions = [Action.Buy, Action.Sell, Action.Close] as string[];
+  const validActions = [Action.Buy, Action.Sell, Action.Close];
 
-  if (!validActions.includes(normalized)) {
+  if (!validActions.includes(action as unknown as Action)) {
     return {
       valid: false,
       error: `Action must be one of: ${validActions.join(", ")}`,
@@ -141,13 +140,9 @@ export function validateOrderType(
     return { valid: true }; // Optional, defaults to Market
   }
 
-  const normalized = orderType.toLowerCase();
-  const validTypes = [
-    OrderType.Market.toLowerCase(),
-    OrderType.Limit.toLowerCase(),
-  ];
+  const validTypes = [OrderType.Market, OrderType.Limit];
 
-  if (!validTypes.includes(normalized)) {
+  if (!validTypes.includes(orderType as unknown as OrderType)) {
     return {
       valid: false,
       error: `Order type must be one of: ${validTypes.join(", ")}`,

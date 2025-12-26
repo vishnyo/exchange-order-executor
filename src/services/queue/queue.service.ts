@@ -21,7 +21,7 @@ import {
   MAX_RETRY_ATTEMPTS,
 } from "../../core/constants";
 import type { QueuedRequest } from "./queue.types";
-import { QueueStatus, OrderSide, OrderType } from "../../core/types";
+import { QueueStatus, Action, OrderType } from "../../core/types";
 import type { PlaceOrderParams } from "../../core/types";
 import { LogLevel } from "../../infrastructure/logger/logger.types";
 import type {
@@ -46,6 +46,8 @@ export class QueueManager {
   private retryInterval?: NodeJS.Timeout;
   // Track symbols that are waiting for pending orders to clear, so we can wake them immediately
   private pendingOrderWaiters: Map<string, Array<() => void>> = new Map();
+  // Track order numbers per symbol for sequential numbering
+  private orderCounters: Map<string, number> = new Map();
 
   constructor(config?: Partial<QueueServiceConfig>) {
     // Merge config with defaults
@@ -224,9 +226,14 @@ export class QueueManager {
     symbol: string,
     action: string,
     orderId: string,
-    orderSide: OrderSide,
+    orderSide: Action,
     orderParams?: PlaceOrderParams
   ): void {
+    // Get or increment order counter for this symbol
+    const currentCount = this.orderCounters.get(symbol) || 0;
+    const orderNumber = currentCount + 1;
+    this.orderCounters.set(symbol, orderNumber);
+
     this.processor.updateRequest(
       symbol,
       (req) => req.status === QueueStatus.Processing && req.action === action,
@@ -236,6 +243,7 @@ export class QueueManager {
         req.orderSide = orderSide;
         req.orderFilled = false;
         req.orderParams = orderParams;
+        req.orderNumber = orderNumber; // Assign sequential order number
       }
     );
 
@@ -243,6 +251,7 @@ export class QueueManager {
       symbol,
       action,
       orderId,
+      orderNumber: `#${orderNumber}`,
       orderSide,
     });
 
@@ -259,30 +268,54 @@ export class QueueManager {
    */
   markOrderFilled(symbol: string, orderId: string, filledPrice?: number): void {
     // Find request by current orderId or any orderId in history (for retry)
+    let orderNumber: number | undefined;
     const updated = this.processor.updateRequest(
       symbol,
       (req) =>
         req.orderId === orderId || req.orderIds?.includes(orderId) || false,
       (req) => {
         req.orderFilled = true;
+        orderNumber = req.orderNumber; // Capture order number before update
       }
     );
 
     if (updated) {
       this.retryManager.clearRetryTracking(orderId);
 
-      logWithContext(LogLevel.Info, "Order marked as filled in queue", {
-        symbol,
-        orderId,
-        filledPrice: filledPrice?.toFixed(2),
-      });
+      logWithContext(
+        LogLevel.Info,
+        "✅ Order #" + (orderNumber || "?") + " filled",
+        {
+          symbol,
+          orderId,
+          orderNumber: orderNumber !== undefined ? orderNumber : undefined,
+          filledPrice: filledPrice?.toFixed(2),
+        }
+      );
 
       // Wake up any waiters that are waiting for pending orders to clear
+      // This must happen BEFORE processNextInQueue to ensure waiters see the updated state
       this.wakePendingOrderWaiters(symbol);
 
       // Immediately trigger processing of next order
-      // Next order will get current market price from API
-      setImmediate(() => this.processNextInQueue(symbol));
+      // Use setImmediate to ensure markOrderFilled completes first, then process next
+      // This ensures the orderFilled flag is set before the next handler checks hasPendingOrders
+      setImmediate(() => {
+        // Double-check that we're not already processing (to avoid race conditions)
+        // But still try to process next even if something is processing, as the current
+        // handler might be waiting and will complete soon
+        this.processNextInQueue(symbol).catch((error) => {
+          logWithContext(
+            LogLevel.Warn,
+            "Error processing next order after fill",
+            {
+              symbol,
+              orderId,
+              error: error instanceof Error ? error.message : String(error),
+            }
+          );
+        });
+      });
     }
   }
 
@@ -331,8 +364,20 @@ export class QueueManager {
     const waiters = this.pendingOrderWaiters.get(symbol);
     if (waiters && waiters.length > 0) {
       // Wake all waiters (they will check hasPendingOrders and continue if cleared)
-      waiters.forEach((wake) => wake());
-      this.pendingOrderWaiters.delete(symbol);
+      // Use setImmediate to ensure orderFilled flag is set before waiters check
+      setImmediate(() => {
+        waiters.forEach((wake) => {
+          try {
+            wake();
+          } catch (error) {
+            logWithContext(LogLevel.Warn, "Error waking pending order waiter", {
+              symbol,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+        });
+        this.pendingOrderWaiters.delete(symbol);
+      });
     }
   }
 
@@ -513,8 +558,8 @@ export class QueueManager {
     }
 
     while (Date.now() - startTime < timeoutMs) {
-      // Check immediately
-      const hasPending = await this.hasPendingOrders(symbol);
+      // Check immediately (use skipApiCheck=true for faster response after fill)
+      const hasPending = await this.hasPendingOrders(symbol, true);
       if (!hasPending) {
         // Clean up waiter
         if (wakeUpResolver) {
@@ -539,9 +584,11 @@ export class QueueManager {
       }
 
       // Wait for either wake-up (Event Bus) or timeout (fallback/polling)
+      // Use shorter interval for faster response when order is filled
+      const waitInterval = Math.min(checkInterval, 100); // Check at least every 100ms
       await Promise.race([
         wakeUpPromise,
-        new Promise((resolve) => setTimeout(resolve, checkInterval)),
+        new Promise((resolve) => setTimeout(resolve, waitInterval)),
       ]);
 
       // Retry unfilled orders

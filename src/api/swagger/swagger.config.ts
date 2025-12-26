@@ -62,17 +62,10 @@ export function getSwaggerDefinition() {
           properties: {
             action: {
               type: "string",
-              enum: ["buy", "sell", "close"],
+              enum: ["Buy", "Sell", "close"],
               description:
-                "Trading action to execute (or use 'side' for TradingView format)",
-              example: "buy",
-            },
-            side: {
-              type: "string",
-              enum: ["buy", "sell"],
-              description:
-                "TradingView format: side of the order (maps to 'action')",
-              example: "buy",
+                "Trading action to execute: 'Buy' or 'Sell' for orders, 'close' to close position (or use 'side' for TradingView format)",
+              example: "Buy",
             },
             symbol: {
               type: "string",
@@ -81,17 +74,10 @@ export function getSwaggerDefinition() {
             },
             quantity: {
               type: "number",
-              description:
-                "Order quantity (or use 'qty' for TradingView format)",
+              description: "Order quantity",
               example: 0.001,
             },
-            qty: {
-              type: "string",
-              description:
-                "TradingView format: order quantity as string (maps to 'quantity')",
-              example: "0.001",
-            },
-            order_type: {
+            orderType: {
               type: "string",
               enum: ["Market", "Limit"],
               description:
@@ -105,17 +91,17 @@ export function getSwaggerDefinition() {
                 "Limit price (if provided, order type becomes Limit)",
               example: 50000,
             },
-            stop_loss: {
+            stopLoss: {
               type: "number",
               description: "Stop loss price (optional)",
               example: 49000,
             },
-            take_profit: {
+            takeProfit: {
               type: "number",
               description: "Take profit price (optional)",
               example: 51000,
             },
-            webhook_token: {
+            webhookToken: {
               type: "string",
               description:
                 "Webhook authentication token (required if WEBHOOK_SECRET is set in environment). Include this in your TradingView webhook payload for security.",
@@ -291,7 +277,10 @@ export function getSwaggerDefinition() {
 
   const options = {
     definition: swaggerDefinition,
-    apis: ["./src/**/*.ts"], // Path to the API files
+    apis: [
+      "./src/api/swagger/**/*.ts", // Swagger documentation files
+      "./src/**/*.ts", // Other API files (for backward compatibility)
+    ],
   };
 
   return swaggerJsdoc(options);

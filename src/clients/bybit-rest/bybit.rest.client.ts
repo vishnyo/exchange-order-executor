@@ -17,7 +17,12 @@ import type {
   InstrumentInfo,
 } from "./bybit.types";
 import type { PlaceOrderParams, OrderResult } from "../../core/types";
-import { OrderType, OrderSide, TradingMode, OrderStatus } from "../../core/types";
+import {
+  OrderType,
+  Action,
+  TradingMode,
+  OrderStatus,
+} from "../../core/types";
 import { LogLevel } from "../../infrastructure/logger/logger.types";
 import {
   BYBIT_CATEGORY_LINEAR,
@@ -222,7 +227,7 @@ export class BybitClient {
       } = {
         category: BYBIT_CATEGORY_LINEAR,
         symbol: params.symbol,
-        side: params.side,
+        side: params.action,
         orderType: params.orderType,
         qty: String(params.quantity),
         price: params.price ? String(params.price) : undefined,
@@ -298,18 +303,18 @@ export class BybitClient {
       }
 
       // Close position by placing opposite order
-      const closeSide: OrderSide =
-        side === OrderSide.Buy ? OrderSide.Sell : OrderSide.Buy;
+      const closeAction: Action =
+        side === Action.Buy ? Action.Sell : Action.Buy;
 
       logWithContext(LogLevel.Info, "Closing position", {
         symbol,
-        closeSide,
+        closeAction,
         size,
       });
 
       return await this.placeOrder({
         symbol,
-        side: closeSide,
+        action: closeAction,
         orderType: OrderType.Market,
         quantity: size,
       });

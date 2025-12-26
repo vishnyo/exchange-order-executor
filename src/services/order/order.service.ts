@@ -13,7 +13,7 @@ import type {
   SubmitOrderData,
   HistoricOrderData,
 } from "../../clients/bybit-rest/bybit.types";
-import { OrderType, OrderSide, OrderStatus } from "../../core/types";
+import { OrderType, Action, OrderStatus } from "../../core/types";
 import { LogLevel } from "../../infrastructure/logger/logger.types";
 import {
   DEFAULT_RETRY_DELAY_MS,
@@ -300,7 +300,7 @@ export class OrderService {
   calculatePriceWithOffset(
     currentPrice: number,
     priceOffset: number,
-    side: OrderSide,
+    action: Action,
     tickSize?: string
   ): number {
     // Calculate new price: current price + percentage offset
@@ -309,7 +309,7 @@ export class OrderService {
     // priceOffset is a percentage (e.g., 0.0001 = 0.01%, 0.01 = 1%)
     const offsetAmount = currentPrice * priceOffset;
     let newPrice: number;
-    if (side === OrderSide.Buy) {
+    if (action === Action.Buy) {
       newPrice = currentPrice + offsetAmount;
     } else {
       newPrice = currentPrice - offsetAmount;
@@ -393,7 +393,7 @@ export class OrderService {
 
     logWithContext(LogLevel.Info, "Placing limit order with retry", {
       symbol: validatedParams.symbol,
-      side: validatedParams.side,
+      side: validatedParams.action,
       quantity: validatedParams.quantity,
       price: validatedParams.price,
     });
@@ -529,7 +529,7 @@ export class OrderService {
     const newPrice = this.calculatePriceWithOffset(
       currentPrice,
       priceOffset,
-      params.side,
+      params.action,
       instrumentInfo?.tickSize
     );
 
@@ -538,7 +538,7 @@ export class OrderService {
       "Placing new limit order with adjusted price",
       {
         symbol: params.symbol,
-        side: params.side,
+        side: params.action,
         quantity: params.quantity,
         newPrice: newPrice.toFixed(2),
         currentPrice,
@@ -551,7 +551,7 @@ export class OrderService {
     // Place new order with adjusted price (with retry logic for additional attempts)
     const retryParams: PlaceOrderParams = {
       symbol: params.symbol,
-      side: params.side,
+      action: params.action,
       orderType: params.orderType,
       quantity: params.quantity,
       price: newPrice,

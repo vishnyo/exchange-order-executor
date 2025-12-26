@@ -1,5 +1,5 @@
 // Bybit Client Types
-import type { OrderSide } from "../../core/types";
+import type { Action } from "../../core/types";
 
 export interface BybitConfig {
   apiKey: string;
@@ -99,7 +99,7 @@ export interface PositionsResponse {
 
 export interface Position {
   symbol: string;
-  side: OrderSide;
+  side: Action; // Buy or Sell (not Close)
   size: string;
   positionValue?: string;
   entryPrice?: string;

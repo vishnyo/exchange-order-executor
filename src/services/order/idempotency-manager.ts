@@ -18,7 +18,14 @@ export class IdempotencyManager {
     params: PlaceOrderParams;
   }> = new Map();
 
+  // Track processed webhook payloads to prevent duplicate webhook processing
+  private processedWebhooks: Map<string, {
+    timestamp: number;
+    clientOrderId: string;
+  }> = new Map();
+
   private readonly maxAgeMs = 24 * 60 * 60 * 1000; // 24 часа
+  private readonly webhookDedupWindowMs = 60 * 1000; // 60 seconds - prevent same webhook from being processed twice within this window
 
   /**
    * Генерировать clientOrderId если не предоставлен
@@ -40,26 +47,25 @@ export class IdempotencyManager {
   /**
    * Получить sequence number для timestamp
    * Увеличивает sequence для каждого нового ордера с тем же timestamp
+   * FIXED: Properly checks all existing orders with same timestamp prefix
    */
   private getSequence(strategyId: string, timestamp: number): number {
-    const key = `${strategyId}_${timestamp}`;
-    const existing = this.processedOrders.get(key);
-    if (existing) {
-      // Если уже есть ордер с таким timestamp, увеличиваем sequence
-      // Находим максимальный sequence для этого timestamp
-      let maxSeq = 1;
-      for (const [clientOrderId, order] of this.processedOrders.entries()) {
-        if (clientOrderId.startsWith(`${strategyId}_${timestamp}_`)) {
-          const parts = clientOrderId.split("_");
-          const seq = parseInt(parts[parts.length - 1], 10);
-          if (!isNaN(seq) && seq >= maxSeq) {
-            maxSeq = seq + 1;
-          }
+    // Find maximum sequence for this timestamp by checking all existing orders
+    let maxSeq = 0;
+    const prefix = `${strategyId}_${timestamp}_`;
+    
+    for (const [clientOrderId] of this.processedOrders.entries()) {
+      if (clientOrderId.startsWith(prefix)) {
+        const parts = clientOrderId.split("_");
+        const seq = parseInt(parts[parts.length - 1], 10);
+        if (!isNaN(seq) && seq > maxSeq) {
+          maxSeq = seq;
         }
       }
-      return maxSeq;
     }
-    return 1;
+    
+    // Return next sequence number (maxSeq + 1)
+    return maxSeq + 1;
   }
 
   /**
@@ -137,12 +143,62 @@ export class IdempotencyManager {
   }
 
   /**
+   * Check if webhook payload was already processed (deduplication)
+   * Creates a hash from webhook payload to detect duplicate webhooks
+   */
+  isDuplicateWebhook(payloadHash: string): {
+    isDuplicate: boolean;
+    existingClientOrderId?: string;
+  } {
+    const existing = this.processedWebhooks.get(payloadHash);
+    if (!existing) {
+      return { isDuplicate: false };
+    }
+
+    // Check age
+    const age = Date.now() - existing.timestamp;
+    if (age > this.webhookDedupWindowMs) {
+      // Too old, remove
+      this.processedWebhooks.delete(payloadHash);
+      return { isDuplicate: false };
+    }
+
+    logWithContext(LogLevel.Warn, "Duplicate webhook detected", {
+      payloadHash,
+      existingClientOrderId: existing.clientOrderId,
+      age,
+    });
+
+    return {
+      isDuplicate: true,
+      existingClientOrderId: existing.clientOrderId,
+    };
+  }
+
+  /**
+   * Register webhook as processed
+   */
+  registerWebhook(payloadHash: string, clientOrderId: string): void {
+    this.processedWebhooks.set(payloadHash, {
+      timestamp: Date.now(),
+      clientOrderId,
+    });
+
+    logWithContext(LogLevel.Debug, "Webhook registered for deduplication", {
+      payloadHash,
+      clientOrderId,
+    });
+  }
+
+  /**
    * Очистить старые записи
    */
   cleanup(): void {
     const now = Date.now();
     let cleaned = 0;
+    let webhooksCleaned = 0;
 
+    // Clean old orders
     for (const [key, value] of this.processedOrders.entries()) {
       const age = now - value.timestamp;
       if (age > this.maxAgeMs) {
@@ -151,10 +207,21 @@ export class IdempotencyManager {
       }
     }
 
-    if (cleaned > 0) {
+    // Clean old webhook deduplication entries
+    for (const [key, value] of this.processedWebhooks.entries()) {
+      const age = now - value.timestamp;
+      if (age > this.webhookDedupWindowMs) {
+        this.processedWebhooks.delete(key);
+        webhooksCleaned++;
+      }
+    }
+
+    if (cleaned > 0 || webhooksCleaned > 0) {
       logWithContext(LogLevel.Debug, "Idempotency cleanup completed", {
-        cleaned,
-        remaining: this.processedOrders.size,
+        ordersCleaned: cleaned,
+        webhooksCleaned,
+        remainingOrders: this.processedOrders.size,
+        remainingWebhooks: this.processedWebhooks.size,
       });
     }
   }

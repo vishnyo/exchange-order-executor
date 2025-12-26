@@ -4,7 +4,7 @@
 
 import { QueueManager } from "./queue.service";
 import type { QueuedRequest } from "./queue.types";
-import { QueueStatus, OrderSide, OrderType } from "../../core/types";
+import { QueueStatus, Action, OrderType } from "../../core/types";
 import type { IOrderStatusChecker, IOrderOperations } from "./queue.interfaces";
 import {
   OrderStatusCheckerAdapter,
@@ -116,26 +116,20 @@ describe("QueueManager", () => {
         handler,
         "buy"
       );
-      
+
       // Wait a bit for processing to start
       await new Promise((resolve) => setTimeout(resolve, 50));
 
-      queueManager.trackOrder(
+      queueManager.trackOrder(symbol, "buy", "order1", Action.Buy, {
         symbol,
-        "buy",
-        "order1",
-        OrderSide.Buy,
-        {
-          symbol,
-          side: OrderSide.Buy,
-          orderType: OrderType.Market,
-          quantity: 0.001,
-        }
-      );
+        action: Action.Buy,
+        orderType: OrderType.Market,
+        quantity: 0.001,
+      });
 
       const status = queueManager.getQueueStatus(symbol);
       expect(status.total).toBeGreaterThanOrEqual(1);
-      
+
       await processPromise;
     });
   });
@@ -151,30 +145,24 @@ describe("QueueManager", () => {
         handler,
         "buy"
       );
-      
+
       // Wait a bit for processing to start
       await new Promise((resolve) => setTimeout(resolve, 50));
 
       // Track order (simulates order placement during processing)
-      queueManager.trackOrder(
+      queueManager.trackOrder(symbol, "buy", "order1", Action.Buy, {
         symbol,
-        "buy",
-        "order1",
-        OrderSide.Buy,
-        {
-          symbol,
-          side: OrderSide.Buy,
-          orderType: OrderType.Market,
-          quantity: 0.001,
-        }
-      );
+        action: Action.Buy,
+        orderType: OrderType.Market,
+        quantity: 0.001,
+      });
 
       // Mark as filled
       queueManager.markOrderFilled(symbol, "order1");
-      
+
       // Verify it's marked as filled
       expect(queueManager.isOrderFilled(symbol, "order1")).toBe(true);
-      
+
       await processPromise;
     });
   });
@@ -190,27 +178,21 @@ describe("QueueManager", () => {
         handler,
         "buy"
       );
-      
+
       // Wait a bit for processing to start
       await new Promise((resolve) => setTimeout(resolve, 50));
 
-      queueManager.trackOrder(
+      queueManager.trackOrder(symbol, "buy", "order1", Action.Buy, {
         symbol,
-        "buy",
-        "order1",
-        OrderSide.Buy,
-        {
-          symbol,
-          side: OrderSide.Buy,
-          orderType: OrderType.Market,
-          quantity: 0.001,
-        }
-      );
+        action: Action.Buy,
+        orderType: OrderType.Market,
+        quantity: 0.001,
+      });
 
       queueManager.markOrderCanceled(symbol, "order1");
 
       expect(queueManager.isOrderFilled(symbol, "order1")).toBe(true);
-      
+
       await processPromise;
     });
   });
@@ -230,26 +212,20 @@ describe("QueueManager", () => {
         handler,
         "buy"
       );
-      
+
       // Wait a bit for processing to start
       await new Promise((resolve) => setTimeout(resolve, 50));
 
-      queueManager.trackOrder(
+      queueManager.trackOrder(symbol, "buy", "order1", Action.Buy, {
         symbol,
-        "buy",
-        "order1",
-        OrderSide.Buy,
-        {
-          symbol,
-          side: OrderSide.Buy,
-          orderType: OrderType.Market,
-          quantity: 0.001,
-        }
-      );
+        action: Action.Buy,
+        orderType: OrderType.Market,
+        quantity: 0.001,
+      });
 
       queueManager.markOrderFilled(symbol, "order1");
       expect(queueManager.isOrderFilled(symbol, "order1")).toBe(true);
-      
+
       await processPromise;
     });
   });
@@ -298,4 +274,3 @@ describe("QueueManager", () => {
     });
   });
 });
-
