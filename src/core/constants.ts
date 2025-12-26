@@ -43,7 +43,9 @@ export const DUPLICATE_WEBHOOK_WINDOW_MS = 5000; // 5 seconds - ignore identical
 
 // Order completion tracking
 export const WAIT_FOR_ORDER_COMPLETION = true; // Wait for order to be filled before processing next
-export const ORDER_COMPLETION_CHECK_INTERVAL_MS = 1000; // Check every 1 second
+// When WebSocket is active, this interval is used less frequently (5x longer) since WebSocket handles real-time updates
+// When WebSocket is not available, this is the polling interval for checking order status
+export const ORDER_COMPLETION_CHECK_INTERVAL_MS = 1000; // Base interval: 1 second (for REST polling)
 export const ORDER_COMPLETION_MAX_WAIT_MS = 60000; // Max 60 seconds to wait for order completion
 
 // Import Bybit API types and constants from SDK

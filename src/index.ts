@@ -12,7 +12,11 @@ import {
   checkOrderStatusRequest,
 } from "./services/request/request.service";
 import { validateWebhook } from "./api/webhook/webhook.validator";
-import type { WebhookPayload, SimpleError, PlaceOrderParams } from "./core/types";
+import type {
+  WebhookPayload,
+  SimpleError,
+  PlaceOrderParams,
+} from "./core/types";
 import { OrderType, OrderSide, Action, TradingMode } from "./core/types";
 import { LogLevel } from "./infrastructure/logger/logger.types";
 import { setupSwagger } from "./api/swagger";
@@ -35,6 +39,11 @@ import {
   DEFAULT_PORT,
 } from "./core/constants";
 import { queueManager } from "./services/queue/queue.service";
+import {
+  OrderStatusCheckerAdapter,
+  OrderOperationsAdapter,
+  WebSocketServiceAdapter,
+} from "./services/queue/queue.adapters";
 
 // Determine which .env file to load
 // Demo mode: .env.demo
@@ -160,8 +169,8 @@ if (isProduction && !WEBHOOK_SECRET) {
   );
 }
 
-// Configure queue manager with order status checkers
-queueManager.setOrderStatusChecker(
+// Configure queue manager with order status checkers (using adapter for function-based API)
+const orderStatusChecker = new OrderStatusCheckerAdapter(
   async (orderId: string, symbol: string) => {
     return await checkOrderStatusRequest(requestServiceConfig, orderId, symbol);
   },
@@ -169,9 +178,10 @@ queueManager.setOrderStatusChecker(
     return await bybitClient.getOpenOrders(symbol);
   }
 );
+queueManager.setOrderStatusChecker(orderStatusChecker);
 
-// Configure queue manager with order operations for retry logic
-queueManager.setOrderOperations(
+// Configure queue manager with order operations for retry logic (using adapter for function-based API)
+const orderOperations = new OrderOperationsAdapter(
   async (params: PlaceOrderParams) => {
     return await placeOrderRequest(requestServiceConfig, params);
   },
@@ -185,6 +195,7 @@ queueManager.setOrderOperations(
     return await bybitClient.getInstrumentInfo(symbol);
   }
 );
+queueManager.setOrderOperations(orderOperations);
 
 // Configure bybit client to check queue manager for order fill status
 // This prevents unnecessary REST API calls when WebSocket has already confirmed the order is filled
@@ -199,8 +210,9 @@ const wsService = new WebSocketService({
   demoTrading: isDemoTrading,
 });
 
-// Configure queue manager to use WebSocket for real-time updates
-queueManager.setWebSocketService(wsService);
+// Configure queue manager to use WebSocket for real-time updates (using adapter)
+const wsServiceAdapter = new WebSocketServiceAdapter(wsService);
+queueManager.setWebSocketService(wsServiceAdapter);
 
 // Connect WebSocket (non-blocking)
 wsService.connect().catch((error: unknown) => {
@@ -434,10 +446,11 @@ app.post(
 
             // Wait for pending orders to be filled (with timeout)
             // This will block until previous orders are filled, then proceed to place this order
-            const pendingCleared = await queueManager.waitForPendingOrdersCleared(
-              symbol,
-              PENDING_ORDER_CHECK_TIMEOUT_MS
-            );
+            const pendingCleared =
+              await queueManager.waitForPendingOrdersCleared(
+                symbol,
+                PENDING_ORDER_CHECK_TIMEOUT_MS
+              );
 
             if (!pendingCleared) {
               logWithContext(
@@ -481,7 +494,8 @@ app.post(
       // Return immediately - order is queued and will be processed in background
       return res.status(202).json({
         status: "queued",
-        message: "Order request queued and will be placed sequentially after previous orders are filled",
+        message:
+          "Order request queued and will be placed sequentially after previous orders are filled",
         symbol,
         action,
       });
@@ -748,16 +762,22 @@ async function processWebhookRequest(
       // Track order IMMEDIATELY after placement (before checking if filled)
       // This ensures the next order in queue will see it as pending
       if (result.success && result.orderId) {
-        queueManager.trackOrder(symbol, action, result.orderId, OrderSide.Sell, {
+        queueManager.trackOrder(
           symbol,
-          side: OrderSide.Sell,
-          orderType,
-          quantity,
-          price: orderType === OrderType.Limit ? price : undefined,
-          stopLoss: data.stop_loss,
-          takeProfit: data.take_profit,
-          limitOrderRetry,
-        });
+          action,
+          result.orderId,
+          OrderSide.Sell,
+          {
+            symbol,
+            side: OrderSide.Sell,
+            orderType,
+            quantity,
+            price: orderType === OrderType.Limit ? price : undefined,
+            stopLoss: data.stop_loss,
+            takeProfit: data.take_profit,
+            limitOrderRetry,
+          }
+        );
 
         // For Market orders, wait for them to fill before returning
         // IMPORTANT: Do NOT remove from pending here - let the next order check see it first

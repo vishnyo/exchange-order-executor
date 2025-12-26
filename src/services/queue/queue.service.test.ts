@@ -5,7 +5,11 @@
 import { QueueManager } from "./queue.service";
 import type { QueuedRequest } from "./queue.types";
 import { QueueStatus, OrderSide, OrderType } from "../../core/types";
-import type { OrderStatusResponse } from "../../clients/bybit-rest/bybit.types";
+import type { IOrderStatusChecker, IOrderOperations } from "./queue.interfaces";
+import {
+  OrderStatusCheckerAdapter,
+  OrderOperationsAdapter,
+} from "./queue.adapters";
 
 describe("QueueManager", () => {
   let queueManager: QueueManager;
@@ -36,13 +40,19 @@ describe("QueueManager", () => {
     mockGetCurrentPrice = jest.fn();
     mockGetInstrumentInfo = jest.fn();
 
-    queueManager.setOrderStatusChecker(mockCheckOrderStatus, mockCheckOpenOrders);
-    queueManager.setOrderOperations(
+    const orderStatusChecker = new OrderStatusCheckerAdapter(
+      mockCheckOrderStatus,
+      mockCheckOpenOrders
+    );
+    queueManager.setOrderStatusChecker(orderStatusChecker);
+
+    const orderOperations = new OrderOperationsAdapter(
       mockPlaceOrder,
       mockCancelOrder,
       mockGetCurrentPrice,
       mockGetInstrumentInfo
     );
+    queueManager.setOrderOperations(orderOperations);
   });
 
   afterEach(() => {

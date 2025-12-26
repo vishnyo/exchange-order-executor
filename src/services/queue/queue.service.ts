@@ -24,11 +24,7 @@ import type { QueuedRequest } from "./queue.types";
 import { QueueStatus, OrderSide, OrderType } from "../../core/types";
 import type { PlaceOrderParams } from "../../core/types";
 import { LogLevel } from "../../infrastructure/logger/logger.types";
-import type { OrderStatusResponse } from "../../clients/bybit-rest/bybit.types";
-import type {
-  WebSocketService,
-  OrderUpdateEvent,
-} from "../../clients/bybit-websocket/bybit.websocket.client";
+import type { OrderUpdateEvent } from "../../clients/bybit-websocket/bybit.websocket.client";
 import type {
   IOrderStatusChecker,
   IOrderOperations,
@@ -39,97 +35,8 @@ import { OrderRetryManager } from "./order-retry.manager";
 import { QueueProcessor } from "./queue-processor";
 
 /**
- * Adapter class to convert function-based API to interface-based API
- */
-class OrderStatusCheckerAdapter implements IOrderStatusChecker {
-  constructor(
-    private checkOrderStatusFn: (
-      orderId: string,
-      symbol: string
-    ) => Promise<OrderStatusResponse>,
-    private checkOpenOrdersFn: (symbol: string) => Promise<{
-      retCode: number;
-      result?: { list?: unknown[] };
-    }>
-  ) {}
-
-  async checkOrderStatus(
-    orderId: string,
-    symbol: string
-  ): Promise<OrderStatusResponse> {
-    return this.checkOrderStatusFn(orderId, symbol);
-  }
-
-  async checkOpenOrders(symbol: string): Promise<{
-    retCode: number;
-    result?: { list?: unknown[] };
-  }> {
-    return this.checkOpenOrdersFn(symbol);
-  }
-}
-
-/**
- * Adapter class to convert function-based API to interface-based API
- */
-class OrderOperationsAdapter implements IOrderOperations {
-  constructor(
-    private placeOrderFn: (
-      params: PlaceOrderParams
-    ) => Promise<import("../../core/types").OrderResult>,
-    private cancelOrderFn: (
-      orderId: string,
-      symbol: string
-    ) => Promise<{ success: boolean; error?: string }>,
-    private getCurrentPriceFn: (symbol: string) => Promise<number | null>,
-    private getInstrumentInfoFn: (
-      symbol: string
-    ) => Promise<{ tickSize?: string } | null>
-  ) {}
-
-  async placeOrder(
-    params: PlaceOrderParams
-  ): Promise<import("../../core/types").OrderResult> {
-    return this.placeOrderFn(params);
-  }
-
-  async cancelOrder(
-    orderId: string,
-    symbol: string
-  ): Promise<{ success: boolean; error?: string }> {
-    return this.cancelOrderFn(orderId, symbol);
-  }
-
-  async getCurrentPrice(symbol: string): Promise<number | null> {
-    return this.getCurrentPriceFn(symbol);
-  }
-
-  async getInstrumentInfo(
-    symbol: string
-  ): Promise<{ tickSize?: string } | null> {
-    return this.getInstrumentInfoFn(symbol);
-  }
-}
-
-/**
- * Adapter class to convert WebSocketService to IWebSocketService
- */
-class WebSocketServiceAdapter implements IWebSocketService {
-  constructor(private wsService: WebSocketService) {}
-
-  subscribeToOrder(
-    orderId: string,
-    callback: (event: OrderUpdateEvent) => void
-  ): void {
-    this.wsService.subscribeToOrder(orderId, callback);
-  }
-}
-
-/**
  * Queue Service for managing symbol-specific request queues
  * Also tracks pending orders (orders that are placed but not yet filled)
- *
- * @deprecated The class name "QueueManager" is kept for backward compatibility
- * but the implementation has been refactored. Consider using QueueService in new code.
  */
 export class QueueManager {
   private readonly config: QueueServiceConfig;
@@ -187,13 +94,19 @@ export class QueueManager {
     }, this.config.queueCleanupIntervalMs);
 
     // Periodically check and retry all unfilled orders
+    // When WebSocket is active, we use a longer interval since WebSocket handles fill detection
+    // We still need periodic retries for limit orders (to adjust prices), but less frequently
+    const retryInterval = this.useWebSocket
+      ? this.config.orderCompletionCheckIntervalMs * 5 // 5x longer when WebSocket is active
+      : this.config.orderCompletionCheckIntervalMs;
+
     this.retryInterval = setInterval(() => {
       this.retryAllUnfilledOrders().catch((error) => {
         logWithContext(LogLevel.Error, "Error in retryAllUnfilledOrders", {
           error: error instanceof Error ? error.message : String(error),
         });
       });
-    }, this.config.orderCompletionCheckIntervalMs);
+    }, retryInterval);
   }
 
   /**
@@ -212,67 +125,38 @@ export class QueueManager {
 
   /**
    * Set the order status checker (dependency injection)
-   * @deprecated Consider using setOrderStatusCheckerInterface instead
    */
-  setOrderStatusChecker(
-    checkOrderStatusFn: (
-      orderId: string,
-      symbol: string
-    ) => Promise<OrderStatusResponse>,
-    checkOpenOrdersFn: (symbol: string) => Promise<{
-      retCode: number;
-      result?: { list?: unknown[] };
-    }>
-  ): void {
-    const adapter = new OrderStatusCheckerAdapter(
-      checkOrderStatusFn,
-      checkOpenOrdersFn
-    );
-    this.orderStatusChecker = adapter;
-    this.retryManager.setOrderStatusChecker(adapter);
+  setOrderStatusChecker(checker: IOrderStatusChecker): void {
+    this.orderStatusChecker = checker;
+    this.retryManager.setOrderStatusChecker(checker);
   }
 
   /**
    * Set order operations (dependency injection)
-   * @deprecated Consider using setOrderOperationsInterface instead
    */
-  setOrderOperations(
-    placeOrderFn: (
-      params: PlaceOrderParams
-    ) => Promise<import("../../core/types").OrderResult>,
-    cancelOrderFn: (
-      orderId: string,
-      symbol: string
-    ) => Promise<{ success: boolean; error?: string }>,
-    getCurrentPriceFn: (symbol: string) => Promise<number | null>,
-    getInstrumentInfoFn: (
-      symbol: string
-    ) => Promise<{ tickSize?: string } | null>
-  ): void {
-    const adapter = new OrderOperationsAdapter(
-      placeOrderFn,
-      cancelOrderFn,
-      getCurrentPriceFn,
-      getInstrumentInfoFn
-    );
-    this.orderOperations = adapter;
-    this.retryManager.setOrderOperations(adapter);
+  setOrderOperations(operations: IOrderOperations): void {
+    this.orderOperations = operations;
+    this.retryManager.setOrderOperations(operations);
   }
 
   /**
    * Set WebSocket service for real-time order updates
    */
-  setWebSocketService(service: WebSocketService): void {
-    const adapter = new WebSocketServiceAdapter(service);
-    this.wsService = adapter;
+  setWebSocketService(service: IWebSocketService): void {
+    this.wsService = service;
     this.useWebSocket = true;
-    this.retryManager.setWebSocketService(adapter);
+    this.retryManager.setWebSocketService(service);
+
+    // Restart periodic tasks with WebSocket-optimized intervals
+    this.stop();
+    this.startPeriodicTasks();
 
     logWithContext(
       LogLevel.Info,
       "WebSocket service configured for queue service",
       {
         useWebSocket: true,
+        note: "Retry interval optimized for WebSocket (less frequent polling)",
       }
     );
   }
@@ -611,9 +495,11 @@ export class QueueManager {
     }
 
     const startTime = Date.now();
+    // When WebSocket is active, we can check less frequently since WebSocket will notify us immediately
+    // The periodic retry task will handle retries, so we just need to check occasionally
     const checkInterval = this.useWebSocket
-      ? this.config.orderCompletionCheckIntervalMs / 2
-      : this.config.orderCompletionCheckIntervalMs;
+      ? this.config.orderCompletionCheckIntervalMs * 3 // Check every 3 seconds when WebSocket is active
+      : this.config.orderCompletionCheckIntervalMs; // Check every 1 second when using REST polling
 
     while (Date.now() - startTime < timeoutMs) {
       const hasPending = await this.hasPendingOrders(symbol);
@@ -621,7 +507,9 @@ export class QueueManager {
         logWithContext(LogLevel.Info, "All pending orders cleared", {
           symbol,
           waitTime: Date.now() - startTime,
-          method: this.useWebSocket ? "WebSocket" : "REST API polling",
+          method: this.useWebSocket
+            ? "WebSocket (real-time)"
+            : "REST API polling",
         });
         return true;
       }
@@ -733,15 +621,20 @@ export class QueueManager {
       if (!request.orderId || !request.orderParams) continue;
 
       try {
-        // Check if order is already filled
-        const orderStatus = await this.orderStatusChecker.checkOrderStatus(
-          request.orderId,
-          symbol
-        );
-        if (orderStatus.filled) {
-          this.markOrderFilled(symbol, request.orderId);
-          continue;
+        // When WebSocket is active, skip REST API check - WebSocket already handles fill detection
+        // Only check via REST if WebSocket is not available (fallback)
+        if (!this.useWebSocket) {
+          const orderStatus = await this.orderStatusChecker.checkOrderStatus(
+            request.orderId,
+            symbol
+          );
+          if (orderStatus.filled) {
+            this.markOrderFilled(symbol, request.orderId);
+            continue;
+          }
         }
+        // If WebSocket is active, trust that it will notify us of fills
+        // We only need to retry unfilled orders here
 
         // Check if we can retry this order
         if (
