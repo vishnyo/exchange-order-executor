@@ -426,7 +426,6 @@ export async function getPositionsRequest(
 
   try {
     const positions = await bybitClient.getPositions(symbol);
-    });
 
     return positions;
   } catch (error) {
