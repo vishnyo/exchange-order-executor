@@ -470,8 +470,15 @@ export class BybitClient {
           : [];
 
         // Check if our order is in the open orders list
+        // Search by both orderId and orderLinkId (clientOrderId) since the input might be either
         const openOrder = orderList.find(
-          (order: unknown) => (order as OrderData)?.orderId === orderId
+          (order: unknown) => {
+            const orderData = order as OrderData;
+            return (
+              orderData?.orderId === orderId ||
+              orderData?.orderLinkId === orderId
+            );
+          }
         );
 
         if (openOrder) {
@@ -518,8 +525,15 @@ export class BybitClient {
           const historyList = Array.isArray(historyResult.result.list)
             ? historyResult.result.list
             : [];
+          // Search by both orderId and orderLinkId (clientOrderId) since the input might be either
           const historicOrder = historyList.find(
-            (order: unknown) => (order as OrderData)?.orderId === orderId
+            (order: unknown) => {
+              const orderData = order as OrderData;
+              return (
+                orderData?.orderId === orderId ||
+                orderData?.orderLinkId === orderId
+              );
+            }
           );
 
           if (historicOrder) {
@@ -568,18 +582,24 @@ export class BybitClient {
         });
       }
 
-      // If order not found in open orders or history, it could be:
+      // If order not found in open orders or history (checked by both orderId and orderLinkId), it could be:
       // 1. Filled (most likely if it was a Market order or aggressive Limit)
       // 2. Cancelled
       // 3. Not yet in history (recently filled/cancelled)
+      // 4. Invalid orderId (wrong ID passed, or orderLinkId when we need orderId)
       // For Limit orders in retry logic, we'll be conservative and assume not filled
       // This way we'll retry with adjusted price if needed
+      // NOTE: If this is a clientOrderId (orderLinkId), make sure the actual orderId is being used
       logWithContext(
         LogLevel.Debug,
-        "Order not found in open orders or history",
+        "Order not found in open orders or history (searched by orderId and orderLinkId)",
         {
           orderId,
-          note: "Status unknown - assuming not filled for retry logic",
+          symbol,
+          note:
+            "Status unknown - assuming not filled for retry logic. " +
+            "If this is a clientOrderId (UUID), ensure the actual exchange orderId is used. " +
+            "For Market orders, not found usually means filled.",
         }
       );
       return {
