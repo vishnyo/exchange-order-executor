@@ -44,8 +44,6 @@ export class QueueManager {
   private orderOperations?: IOrderOperations;
   private cleanupInterval?: NodeJS.Timeout;
   private retryInterval?: NodeJS.Timeout;
-  // Track symbols that are waiting for pending orders to clear, so we can wake them immediately
-  private pendingOrderWaiters: Map<string, Array<() => void>> = new Map();
   // Track order numbers per symbol for sequential numbering
   private orderCounters: Map<string, number> = new Map();
 
@@ -214,6 +212,15 @@ export class QueueManager {
    * Process the next request in the queue for a symbol
    */
   private async processNextInQueue(symbol: string): Promise<void> {
+    // Check if there are pending orders before processing the next handler
+    // If there are, don't process yet - when the order fills, markOrderFilled() will call this again
+    const hasPending = await this.hasPendingOrders(symbol, true);
+    if (hasPending) {
+      // Just return - no polling needed. When order fills, markOrderFilled() will call processNextInQueue() again
+      return;
+    }
+
+    // No pending orders - proceed with processing
     await this.processor.processNext(symbol, () => {
       this.processNextInQueue(symbol);
     });
@@ -336,17 +343,10 @@ export class QueueManager {
         }
       );
 
-      // Wake up any waiters that are waiting for pending orders to clear
-      // This must happen BEFORE processNextInQueue to ensure waiters see the updated state
-      this.wakePendingOrderWaiters(symbol);
-
       // Immediately trigger processing of next order
       // Use setImmediate to ensure markOrderFilled completes first, then process next
-      // This ensures the orderFilled flag is set before the next handler checks hasPendingOrders
+      // This ensures the orderFilled flag is set before processNextInQueue checks hasPendingOrders
       setImmediate(() => {
-        // Double-check that we're not already processing (to avoid race conditions)
-        // But still try to process next even if something is processing, as the current
-        // handler might be waiting and will complete soon
         this.processNextInQueue(symbol).catch((error) => {
           logWithContext(
             LogLevel.Warn,
@@ -395,34 +395,19 @@ export class QueueManager {
         }
       );
 
-      // Wake up any waiters that are waiting for pending orders to clear
-      this.wakePendingOrderWaiters(symbol);
-
       // Immediately trigger processing of next order
-      setImmediate(() => this.processNextInQueue(symbol));
-    }
-  }
-
-  /**
-   * Wake up any waiters that are waiting for pending orders to clear for this symbol
-   */
-  private wakePendingOrderWaiters(symbol: string): void {
-    const waiters = this.pendingOrderWaiters.get(symbol);
-    if (waiters && waiters.length > 0) {
-      // Wake all waiters (they will check hasPendingOrders and continue if cleared)
-      // Use setImmediate to ensure orderFilled flag is set before waiters check
       setImmediate(() => {
-        waiters.forEach((wake) => {
-          try {
-            wake();
-          } catch (error) {
-            logWithContext(LogLevel.Warn, "Error waking pending order waiter", {
+        this.processNextInQueue(symbol).catch((error) => {
+          logWithContext(
+            LogLevel.Warn,
+            "Error processing next order after cancellation",
+            {
               symbol,
+              orderId,
               error: error instanceof Error ? error.message : String(error),
-            });
-          }
+            }
+          );
         });
-        this.pendingOrderWaiters.delete(symbol);
       });
     }
   }
@@ -621,57 +606,19 @@ export class QueueManager {
     }
 
     const startTime = Date.now();
-    // Use wake-up mechanism for instant notification via Event Bus
-    // Fallback to polling if needed
-    const checkInterval = this.config.orderCompletionCheckIntervalMs * 10; // Fallback interval
-
-    // Create a promise that will be resolved when pending orders are cleared
-    let wakeUpResolver: (() => void) | null = null;
-    const wakeUpPromise = new Promise<void>((resolve) => {
-      wakeUpResolver = resolve;
-    });
-
-    // Register as a waiter for this symbol (Event Bus will wake up)
-    if (wakeUpResolver) {
-      if (!this.pendingOrderWaiters.has(symbol)) {
-        this.pendingOrderWaiters.set(symbol, []);
-      }
-      this.pendingOrderWaiters.get(symbol)!.push(wakeUpResolver);
-    }
+    const checkInterval = this.config.orderCompletionCheckIntervalMs;
 
     while (Date.now() - startTime < timeoutMs) {
       // Check immediately (use skipApiCheck=true for faster response after fill)
       const hasPending = await this.hasPendingOrders(symbol, true);
       if (!hasPending) {
-        // Clean up waiter
-        if (wakeUpResolver) {
-          const waiters = this.pendingOrderWaiters.get(symbol);
-          if (waiters) {
-            const index = waiters.indexOf(wakeUpResolver);
-            if (index > -1) {
-              waiters.splice(index, 1);
-            }
-            if (waiters.length === 0) {
-              this.pendingOrderWaiters.delete(symbol);
-            }
-          }
-        }
-
         logWithContext(LogLevel.Info, "All pending orders cleared", {
           symbol,
           waitTime: Date.now() - startTime,
-          method: "Event Bus (instant) or REST API polling",
+          method: "REST API polling",
         });
         return true;
       }
-
-      // Wait for either wake-up (Event Bus) or timeout (fallback/polling)
-      // Use shorter interval for faster response when order is filled
-      const waitInterval = Math.min(checkInterval, 100); // Check at least every 100ms
-      await Promise.race([
-        wakeUpPromise,
-        new Promise((resolve) => setTimeout(resolve, waitInterval)),
-      ]);
 
       // Retry unfilled orders
       const queue = this.processor.getQueue(symbol);
@@ -716,23 +663,8 @@ export class QueueManager {
               });
 
               // Immediately re-check if all pending orders are cleared
-              // This allows us to exit early instead of waiting for the next interval
               const hasPending = await this.hasPendingOrders(symbol, true);
               if (!hasPending) {
-                // Clean up waiter
-                if (wakeUpResolver) {
-                  const waiters = this.pendingOrderWaiters.get(symbol);
-                  if (waiters) {
-                    const index = waiters.indexOf(wakeUpResolver);
-                    if (index > -1) {
-                      waiters.splice(index, 1);
-                    }
-                    if (waiters.length === 0) {
-                      this.pendingOrderWaiters.delete(symbol);
-                    }
-                  }
-                }
-
                 logWithContext(LogLevel.Info, "All pending orders cleared", {
                   symbol,
                   waitTime: Date.now() - startTime,

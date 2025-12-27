@@ -241,58 +241,10 @@ app.post(
       queueManager.queueOrderRequest(
         symbol,
         async () => {
-          // Wait for pending orders to be filled before placing the next order
-          // This ensures orders are placed sequentially: only place next order after previous one is filled
-          // Skip API check for faster response when order was just filled (optimization)
-          const hasPendingOrders = await queueManager.hasPendingOrders(
-            symbol,
-            true
-          );
-          if (hasPendingOrders) {
-            logWithContext(
-              LogLevel.Info,
-              "Pending orders found, waiting for them to be filled before placing new order",
-              {
-                symbol,
-                action,
-                note: "Next order will be placed only after previous order is filled",
-              }
-            );
-
-            // Wait for pending orders to be filled (with timeout)
-            // This will block until previous orders are filled, then proceed to place this order
-            const pendingCleared =
-              await queueManager.waitForPendingOrdersCleared(
-                symbol,
-                PENDING_ORDER_CHECK_TIMEOUT_MS
-              );
-
-            if (!pendingCleared) {
-              logWithContext(
-                LogLevel.Warn,
-                "Timeout waiting for pending orders to be filled",
-                {
-                  symbol,
-                  action,
-                  timeout: PENDING_ORDER_CHECK_TIMEOUT_MS,
-                  note: "Previous order not filled within timeout, but proceeding to place order anyway",
-                }
-              );
-              // Continue anyway - don't reject, just log warning
-            } else {
-              logWithContext(
-                LogLevel.Info,
-                "Pending orders filled, proceeding to place new order",
-                {
-                  symbol,
-                  action,
-                }
-              );
-            }
-          }
-
           // Process the webhook request (place the order)
           // All validations are already done, use normalized data
+          // Note: Sequential processing is handled by processNextInQueue() checking hasPendingOrders()
+          // before executing this handler, so we don't need to wait here
           const webhookResult = await processWebhookRequest(
             req.body as WebhookPayload,
             validationResult.normalizedData!
