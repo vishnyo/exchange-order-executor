@@ -9,6 +9,7 @@ import { logWithContext } from "../../infrastructure/logger/logger";
 import { LogLevel } from "../../infrastructure/logger/logger.types";
 import type { IOrderOperations, IOrderStatusChecker } from "./queue.interfaces";
 import type { QueuedRequest } from "./queue.types";
+import { truncatePrice } from "../../core/utils";
 
 export interface RetryConfig {
   defaultRetryDelayMs: number;
@@ -271,7 +272,6 @@ export class OrderRetryManager {
       }
 
       // Truncate to 2 decimal places (consistent with webhook price handling)
-      const { truncatePrice } = await import("../../core/utils");
       return truncatePrice(newPrice);
   }
 
