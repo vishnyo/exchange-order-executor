@@ -22,7 +22,9 @@
     "test:coverage": "jest --coverage",
     "test:scenario": "ts-node test-scenario.ts",
     "verify-api": "ts-node verify-bybit-api.ts",
-    "verify-position-close": "ts-node verify-position-close-status.ts"
+    "verify-position-close": "ts-node verify-position-close-status.ts",
+    "test-position-scenarios": "ts-node test-position-close-scenarios.ts",
+    "test-webhook-position-close": "ts-node test-webhook-position-close.ts"
   },
   "keywords": [
     "tradingview",

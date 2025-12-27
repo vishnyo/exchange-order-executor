@@ -241,11 +241,45 @@ export class QueueManager {
         req.orderId = orderId;
         req.orderIds = [orderId]; // Initialize order IDs history
         req.orderSide = orderSide;
-        req.orderFilled = false;
+        // Don't overwrite orderFilled if it's already true (race condition protection)
+        // This handles the case where WebSocket fill event arrives before trackOrder is called
+        if (req.orderFilled !== true) {
+          req.orderFilled = false;
+        }
         req.orderParams = orderParams;
         req.orderNumber = orderNumber; // Assign sequential order number
       }
     );
+
+    // After tracking, check if order was already filled (race condition: WebSocket might have filled it already)
+    // This handles orders that close positions and fill instantly
+    const trackedRequest = this.processor.findRequest(
+      symbol,
+      (req) => req.orderId === orderId
+    );
+
+    if (trackedRequest && !trackedRequest.orderFilled) {
+      // Check if order is already filled (might have filled instantly, e.g., closing a position)
+      // This is a safety check - the order might have been filled via WebSocket before tracking
+      if (this.orderStatusChecker) {
+        // Use setImmediate to avoid blocking, but check asynchronously
+        setImmediate(async () => {
+          try {
+            const orderStatus = await this.orderStatusChecker!.checkOrderStatus(
+              orderId,
+              symbol,
+              orderParams?.orderType
+            );
+            if (orderStatus.filled) {
+              // Order was already filled - mark it as filled
+              this.markOrderFilled(symbol, orderId, orderStatus.filledPrice);
+            }
+          } catch (error) {
+            // Non-critical - if check fails, order will be checked later via normal flow
+          }
+        });
+      }
+    }
 
     // WebSocket updates are handled via Event Bus in index.ts
     // LimitOrderExecutor processes events and updates state machine
@@ -491,12 +525,31 @@ export class QueueManager {
             if (request.orderId && !openOrderIds.has(request.orderId)) {
               // Order not in open orders - check status
               try {
+                // Pass orderType to help detect orders that close positions
                 const orderStatus =
                   await this.orderStatusChecker.checkOrderStatus(
                     request.orderId,
-                    symbol
+                    symbol,
+                    request.orderParams?.orderType
                   );
-                if (
+
+                // Check if order is filled (including orders that close positions)
+                if (orderStatus.filled) {
+                  // Order was filled - mark as filled
+                  const filledPrice = orderStatus.filledPrice;
+                  this.markOrderFilled(symbol, request.orderId, filledPrice);
+                  logWithContext(
+                    LogLevel.Info,
+                    "Detected filled order (may have closed position)",
+                    {
+                      symbol,
+                      orderId: request.orderId,
+                      status: orderStatus.orderStatus,
+                      filledPrice: filledPrice?.toFixed(2),
+                      note: "Order was filled, possibly closing a position",
+                    }
+                  );
+                } else if (
                   orderStatus.orderStatus === "Cancelled" ||
                   orderStatus.orderStatus === "Rejected" ||
                   orderStatus.orderStatus === "Canceled"
