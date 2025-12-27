@@ -180,8 +180,6 @@ describe("Webhook Endpoint - Order Execution Flow", () => {
         orderId: "order-2",
       });
 
-      mockHasPendingOrders.mockResolvedValue(true);
-
       queueManager.queueOrderRequest(
         symbol,
         async () => {
