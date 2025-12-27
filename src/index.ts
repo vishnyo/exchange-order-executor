@@ -304,6 +304,58 @@ app.post(
             }
           }
 
+          // Check for existing positions (important for manual positions or positions from previous orders)
+          // This helps prevent unintended position doubling or conflicts
+          try {
+            const positions = await bybitClient.getPositions(symbol);
+            const positionsResult = positions as {
+              retCode?: number;
+              result?: { list?: Array<{ side?: string; size?: string }> };
+            };
+            if (
+              positionsResult.retCode === 0 &&
+              positionsResult.result?.list &&
+              positionsResult.result.list.length > 0
+            ) {
+              const position = positionsResult.result.list[0];
+              const positionSize = parseFloat(position.size || "0");
+              if (positionSize > 0) {
+                const positionSide = position.side || "Unknown";
+                logWithContext(
+                  LogLevel.Warn,
+                  "Existing position detected before placing order",
+                  {
+                    symbol,
+                    webhookAction: action,
+                    existingPositionSide: positionSide,
+                    existingPositionSize: positionSize.toFixed(8),
+                    note:
+                      action === Action.Buy && positionSide === "Buy"
+                        ? "This will ADD to your LONG position"
+                        : action === Action.Sell && positionSide === "Sell"
+                          ? "This will ADD to your SHORT position"
+                          : action === Action.Buy && positionSide === "Sell"
+                            ? "This will REDUCE or CLOSE your SHORT position"
+                            : action === Action.Sell && positionSide === "Buy"
+                              ? "This will REDUCE or CLOSE your LONG position"
+                              : "Position impact depends on order quantity",
+                  }
+                );
+              }
+            }
+          } catch (error) {
+            logWithContext(
+              LogLevel.Debug,
+              "Could not check existing positions (non-critical)",
+              {
+                symbol,
+                error: error instanceof Error ? error.message : String(error),
+                note: "Proceeding with order placement",
+              }
+            );
+            // Non-critical error - continue with order placement
+          }
+
           // Process the webhook request (place the order)
           // All validations are already done, use normalized data
           const webhookResult = await processWebhookRequest(

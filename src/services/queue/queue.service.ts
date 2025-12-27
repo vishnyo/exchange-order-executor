@@ -417,6 +417,7 @@ export class QueueManager {
   /**
    * Check if there are pending (unfilled) orders for a symbol
    * @param skipApiCheck - If true, skip API check for faster response (use when order was just filled)
+   *                       NOTE: We still check exchange orders when queue is empty to detect manual orders
    */
   async hasPendingOrders(
     symbol: string,
@@ -433,13 +434,10 @@ export class QueueManager {
     );
 
     if (unfilledOrders.length === 0) {
-      // If skipApiCheck is true (e.g., order was just filled), return immediately
-      // This avoids unnecessary API calls for instant order placement
-      if (skipApiCheck) {
-        return false;
-      }
-
-      // Also check for open orders via API (in case we missed tracking some)
+      // IMPORTANT: Always check exchange orders when queue is empty, even if skipApiCheck is true
+      // This is critical to detect manual orders placed outside the bot (e.g., on Bybit UI)
+      // Without this check, a manual BUY order would be missed, and a webhook SELL order
+      // would be placed immediately, potentially creating position conflicts
       if (this.orderStatusChecker) {
         try {
           const openOrdersResult =
@@ -449,15 +447,34 @@ export class QueueManager {
             openOrdersResult.retCode === this.config.successCode
           ) {
             const orderList = openOrdersResult.result?.list || [];
-            return orderList.length > 0;
+            if (orderList.length > 0) {
+              logWithContext(
+                LogLevel.Info,
+                "Found open orders on exchange (may include manual orders)",
+                {
+                  symbol,
+                  openOrderCount: orderList.length,
+                  note: "These orders may have been placed manually on Bybit",
+                }
+              );
+              return true;
+            }
           }
         } catch (error) {
           logWithContext(LogLevel.Warn, "Failed to check open orders", {
             symbol,
             error: error instanceof Error ? error.message : String(error),
+            note: "Proceeding with order placement, but manual orders may exist",
           });
+          // If API check fails and skipApiCheck is true, assume no orders (optimization)
+          // This is safe because the error is logged and user is aware
+          if (skipApiCheck) {
+            return false;
+          }
         }
       }
+
+      // No tracked orders and no exchange orders found
       return false;
     }
 
