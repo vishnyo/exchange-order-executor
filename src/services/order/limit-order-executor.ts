@@ -488,11 +488,7 @@ export class LimitOrderExecutor {
     // Найти ордер по orderId или clientOrderId
     const orderData = orderStateMachine.getOrderData(orderId);
     if (!orderData) {
-      logWithContext(LogLevel.Debug, "Order not found in state machine", {
-        orderId,
-        symbol,
-        status,
-      });
+      // Order already processed and removed - ignore WebSocket update
       return;
     }
 
@@ -505,31 +501,7 @@ export class LimitOrderExecutor {
 
       // Prevent duplicate state transitions and events
       // If already in final state (FILLED, CANCELED, etc.), skip processing
-      if (currentState === newState) {
-        logWithContext(
-          LogLevel.Debug,
-          "Order already in target state, skipping duplicate update",
-          {
-            orderId,
-            symbol,
-            state: currentState,
-            status,
-          }
-        );
-        return;
-      }
-
-      // Additional check: if already in FILLED state, don't process any more updates
-      if (currentState === OrderState.FILLED) {
-        logWithContext(
-          LogLevel.Debug,
-          "Order already filled, ignoring subsequent updates",
-          {
-            orderId,
-            symbol,
-            status,
-          }
-        );
+      if (currentState === newState || currentState === OrderState.FILLED) {
         return;
       }
 

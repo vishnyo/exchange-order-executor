@@ -146,14 +146,6 @@ const limitOrderExecutor = new LimitOrderExecutor(bybitClient, orderService);
 
 // Setup event handlers for order lifecycle events
 orderEventBus.onAllLifecycleEvents((event, data) => {
-  logWithContext(LogLevel.Debug, "Order lifecycle event", {
-    event,
-    orderId: data.orderId,
-    clientOrderId: data.clientOrderId,
-    symbol: data.symbol,
-    state: data.state,
-  });
-
   // Update queue manager when orders are filled/canceled
   if (event === OrderLifecycleEvent.ORDER_FILLED) {
     queueManager.markOrderFilled(data.symbol, data.orderId, data.filledPrice);
@@ -208,8 +200,6 @@ app.post(
   webhookRateLimiter,
   async (req: Request, res: Response) => {
     try {
-      logWithContext(LogLevel.Debug, "Received webhook request");
-
       const validationResult = validateWebhook(req);
       if (!validationResult.valid) {
         const errorMessage = getErrorMessage(
@@ -406,11 +396,6 @@ async function processWebhookRequest(
       if (orderType === OrderType.Limit && price !== undefined) {
         const { truncatePrice } = await import("./core/utils");
         finalPrice = truncatePrice(price);
-        logWithContext(LogLevel.Debug, "Price truncated for limit order", {
-          symbol,
-          originalPrice: price,
-          truncatedPrice: finalPrice,
-        });
       }
 
       result = await placeOrderRequest(requestServiceConfig, {
@@ -535,11 +520,6 @@ async function processWebhookRequest(
       if (orderType === OrderType.Limit && price !== undefined) {
         const { truncatePrice } = await import("./core/utils");
         finalPrice = truncatePrice(price);
-        logWithContext(LogLevel.Debug, "Price truncated for limit order", {
-          symbol,
-          originalPrice: price,
-          truncatedPrice: finalPrice,
-        });
       }
 
       result = await placeOrderRequest(requestServiceConfig, {

@@ -799,11 +799,7 @@ export class QueueManager {
           (sym, oid) => this.markOrderCanceled(sym, oid)
         );
       } catch (error) {
-        logWithContext(LogLevel.Debug, "Error retrying unfilled order", {
-          symbol,
-          orderId: request.orderId,
-          error: error instanceof Error ? error.message : String(error),
-        });
+        // Error retrying - will retry on next cycle
       }
     }
   }

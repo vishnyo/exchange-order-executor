@@ -103,10 +103,6 @@ export class OrderRetryManager {
 
     // Prevent duplicate retries
     if (this.retryInProgress.has(retryKey)) {
-      logWithContext(LogLevel.Debug, "Retry already in progress for order", {
-        symbol,
-        orderId,
-      });
       return false;
     }
 

@@ -227,23 +227,9 @@ export async function checkOrderStatusRequest(
   const { bybitClient } = config;
 
   try {
-    logWithContext(LogLevel.Debug, "Checking order status", {
-      orderId,
-      symbol,
-      orderType: orderType || "unknown",
-    });
-
     const status = await bybitClient.getOrderStatus(orderId, symbol, orderType);
 
-    if (status.success) {
-      logWithContext(LogLevel.Debug, "Order status retrieved", {
-        orderId,
-        symbol,
-        filled: status.filled,
-        orderStatus: status.orderStatus,
-        filledPrice: status.filledPrice,
-      });
-    } else {
+    if (!status.success) {
       logWithContext(LogLevel.Warn, "Failed to get order status", {
         orderId,
         symbol,
@@ -409,12 +395,7 @@ export async function getCurrentPriceRequest(
   try {
     const price = await bybitClient.getCurrentPrice(symbol);
 
-    if (price) {
-      logWithContext(LogLevel.Debug, "Current price retrieved", {
-        symbol,
-        price,
-      });
-    } else {
+    if (!price) {
       logWithContext(LogLevel.Warn, "Failed to get current price", {
         symbol,
       });
@@ -444,14 +425,7 @@ export async function getPositionsRequest(
   const { bybitClient } = config;
 
   try {
-    logWithContext(LogLevel.Debug, "Getting positions", {
-      symbol: symbol || "all",
-    });
-
     const positions = await bybitClient.getPositions(symbol);
-
-    logWithContext(LogLevel.Debug, "Positions retrieved", {
-      symbol: symbol || "all",
     });
 
     return positions;

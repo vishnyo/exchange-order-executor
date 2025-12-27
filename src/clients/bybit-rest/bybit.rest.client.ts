@@ -379,11 +379,6 @@ export class BybitClient {
         // Cache the result
         this.instrumentCache.set(symbol, info);
 
-        logWithContext(LogLevel.Debug, "Retrieved instrument info", {
-          symbol,
-          info,
-        });
-
         return info;
       }
 
@@ -483,13 +478,6 @@ export class BybitClient {
           // Order is still open
           const order = openOrder as OrderData;
           const orderStatus = order.orderStatus || OrderStatus.New;
-
-          logWithContext(LogLevel.Debug, "Order is open", {
-            orderId,
-            orderStatus,
-            cumExecQty: order.cumExecQty,
-            leavesQty: order.leavesQty,
-          });
 
           return {
             success: true,
