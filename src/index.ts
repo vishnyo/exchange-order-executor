@@ -309,58 +309,6 @@ app.post(
             }
           }
 
-          // Check for existing positions (important for manual positions or positions from previous orders)
-          // This helps prevent unintended position doubling or conflicts
-          try {
-            const positions = await bybitClient.getPositions(symbol);
-            const positionsResult = positions as {
-              retCode?: number;
-              result?: { list?: Array<{ side?: string; size?: string }> };
-            };
-            if (
-              positionsResult.retCode === 0 &&
-              positionsResult.result?.list &&
-              positionsResult.result.list.length > 0
-            ) {
-              const position = positionsResult.result.list[0];
-              const positionSize = parseFloat(position.size || "0");
-              if (positionSize > 0) {
-                const positionSide = position.side || "Unknown";
-                logWithContext(
-                  LogLevel.Warn,
-                  "Existing position detected before placing order",
-                  {
-                    symbol,
-                    webhookAction: action,
-                    existingPositionSide: positionSide,
-                    existingPositionSize: positionSize.toFixed(8),
-                    note:
-                      action === Action.Buy && positionSide === "Buy"
-                        ? "This will ADD to your LONG position"
-                        : action === Action.Sell && positionSide === "Sell"
-                          ? "This will ADD to your SHORT position"
-                          : action === Action.Buy && positionSide === "Sell"
-                            ? "This will REDUCE or CLOSE your SHORT position"
-                            : action === Action.Sell && positionSide === "Buy"
-                              ? "This will REDUCE or CLOSE your LONG position"
-                              : "Position impact depends on order quantity",
-                  }
-                );
-              }
-            }
-          } catch (error) {
-            logWithContext(
-              LogLevel.Debug,
-              "Could not check existing positions (non-critical)",
-              {
-                symbol,
-                error: error instanceof Error ? error.message : String(error),
-                note: "Proceeding with order placement",
-              }
-            );
-            // Non-critical error - continue with order placement
-          }
-
           // Process the webhook request (place the order)
           // All validations are already done, use normalized data
           const webhookResult = await processWebhookRequest(
@@ -453,38 +401,16 @@ async function processWebhookRequest(
           }
         : undefined;
 
-      // For limit orders, get current market price and adjust order price based on it
+      // Use webhook price directly, truncate to 2 decimal places
       let finalPrice = price;
       if (orderType === OrderType.Limit && price !== undefined) {
-        try {
-          const currentPrice = await bybitClient.getCurrentPrice(symbol);
-          if (currentPrice && currentPrice > 0) {
-            // Use current market price instead of webhook price
-            // This ensures orders are placed at current market conditions
-            logWithContext(
-              LogLevel.Info,
-              "Using current market price for limit order",
-              {
-                symbol,
-                webhookPrice: price,
-                currentMarketPrice: currentPrice.toFixed(2),
-                note: "Order price adjusted based on current market price",
-              }
-            );
-            finalPrice = currentPrice;
-          }
-        } catch (error) {
-          logWithContext(
-            LogLevel.Warn,
-            "Failed to get current price, using webhook price",
-            {
-              symbol,
-              error: error instanceof Error ? error.message : String(error),
-            }
-          );
-          // Fallback to webhook price if current price fetch fails
-          finalPrice = price;
-        }
+        const { truncatePrice } = await import("./core/utils");
+        finalPrice = truncatePrice(price);
+        logWithContext(LogLevel.Debug, "Price truncated for limit order", {
+          symbol,
+          originalPrice: price,
+          truncatedPrice: finalPrice,
+        });
       }
 
       result = await placeOrderRequest(requestServiceConfig, {
@@ -604,38 +530,16 @@ async function processWebhookRequest(
           }
         : undefined;
 
-      // For limit orders, get current market price and adjust order price based on it
+      // Use webhook price directly, truncate to 2 decimal places
       let finalPrice = price;
       if (orderType === OrderType.Limit && price !== undefined) {
-        try {
-          const currentPrice = await bybitClient.getCurrentPrice(symbol);
-          if (currentPrice && currentPrice > 0) {
-            // Use current market price instead of webhook price
-            // This ensures orders are placed at current market conditions
-            logWithContext(
-              LogLevel.Info,
-              "Using current market price for limit order",
-              {
-                symbol,
-                webhookPrice: price,
-                currentMarketPrice: currentPrice.toFixed(2),
-                note: "Order price adjusted based on current market price",
-              }
-            );
-            finalPrice = currentPrice;
-          }
-        } catch (error) {
-          logWithContext(
-            LogLevel.Warn,
-            "Failed to get current price, using webhook price",
-            {
-              symbol,
-              error: error instanceof Error ? error.message : String(error),
-            }
-          );
-          // Fallback to webhook price if current price fetch fails
-          finalPrice = price;
-        }
+        const { truncatePrice } = await import("./core/utils");
+        finalPrice = truncatePrice(price);
+        logWithContext(LogLevel.Debug, "Price truncated for limit order", {
+          symbol,
+          originalPrice: price,
+          truncatedPrice: finalPrice,
+        });
       }
 
       result = await placeOrderRequest(requestServiceConfig, {

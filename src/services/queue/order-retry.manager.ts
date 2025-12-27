@@ -258,19 +258,21 @@ export class OrderRetryManager {
       newPrice = currentPrice - offsetAmount;
     }
 
-    // Round to valid tick size if available
-    if (tickSize) {
-      const tick = parseFloat(tickSize);
-      if (tick > 0) {
-        newPrice = Math.round(newPrice / tick) * tick;
-        const decimals = tickSize.includes(".")
-          ? tickSize.split(".")[1].length
-          : 0;
-        newPrice = parseFloat(newPrice.toFixed(decimals));
+      // Round to valid tick size if available
+      if (tickSize) {
+        const tick = parseFloat(tickSize);
+        if (tick > 0) {
+          newPrice = Math.round(newPrice / tick) * tick;
+          const decimals = tickSize.includes(".")
+            ? tickSize.split(".")[1].length
+            : 0;
+          newPrice = parseFloat(newPrice.toFixed(decimals));
+        }
       }
-    }
 
-    return newPrice;
+      // Truncate to 2 decimal places (consistent with webhook price handling)
+      const { truncatePrice } = await import("../../core/utils");
+      return truncatePrice(newPrice);
   }
 
   /**
