@@ -183,6 +183,21 @@ export class OrderStateMachine {
       return false;
     }
 
+    // Don't update if already in final state (FILLED)
+    // This prevents unnecessary updates when WebSocket sends duplicate fill notifications
+    if (data.state === OrderState.FILLED) {
+      logWithContext(
+        LogLevel.Debug,
+        "Order already filled, skipping partial fill update",
+        {
+          orderKey,
+          filledQty,
+          currentFilledQty: data.filledQty,
+        }
+      );
+      return false;
+    }
+
     data.filledQty = filledQty;
     if (filledPrice) {
       data.filledPrice = filledPrice;

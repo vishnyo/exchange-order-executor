@@ -267,6 +267,27 @@ export class QueueManager {
    * @param filledPrice - Optional filled price (from WebSocket avgPrice) to pass to next order
    */
   markOrderFilled(symbol: string, orderId: string, filledPrice?: number): void {
+    // First check if order is already marked as filled to prevent duplicate processing
+    const existingRequest = this.processor.findRequest(
+      symbol,
+      (req) =>
+        (req.orderId === orderId || req.orderIds?.includes(orderId) || false) &&
+        req.orderFilled === true
+    );
+
+    if (existingRequest) {
+      logWithContext(
+        LogLevel.Debug,
+        "Order already marked as filled, skipping duplicate fill notification",
+        {
+          symbol,
+          orderId,
+          orderNumber: existingRequest.orderNumber,
+        }
+      );
+      return;
+    }
+
     // Find request by current orderId or any orderId in history (for retry)
     let orderNumber: number | undefined;
     const updated = this.processor.updateRequest(

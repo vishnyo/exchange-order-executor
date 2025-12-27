@@ -2,7 +2,7 @@
  * Limit Order Executor (Event-Driven)
  * Single-Writer компонент для исполнения лимит-ордеров
  * Слушает события команд и обрабатывает их строго последовательно
- * 
+ *
  * Архитектура:
  * - Event-Driven: реагирует на события, не вызывается напрямую
  * - Single-Writer: только этот executor может отправлять ордера на биржу
@@ -166,7 +166,9 @@ export class LimitOrderExecutor {
       let finalPrice = params.price;
       if (params.orderType === OrderType.Limit && params.price !== undefined) {
         try {
-          const instrumentInfo = await this.client.getInstrumentInfo(params.symbol);
+          const instrumentInfo = await this.client.getInstrumentInfo(
+            params.symbol
+          );
           if (instrumentInfo?.tickSize) {
             const tick = parseFloat(instrumentInfo.tickSize);
             if (tick > 0) {
@@ -177,7 +179,7 @@ export class LimitOrderExecutor {
                 ? instrumentInfo.tickSize.split(".")[1].length
                 : 0;
               finalPrice = parseFloat(finalPrice.toFixed(decimals));
-              
+
               if (finalPrice !== params.price) {
                 logWithContext(LogLevel.Info, "Price rounded to tickSize", {
                   symbol: params.symbol,
@@ -189,11 +191,15 @@ export class LimitOrderExecutor {
             }
           }
         } catch (error) {
-          logWithContext(LogLevel.Warn, "Failed to get instrument info for price rounding", {
-            symbol: params.symbol,
-            error: error instanceof Error ? error.message : String(error),
-            note: "Using original price without rounding",
-          });
+          logWithContext(
+            LogLevel.Warn,
+            "Failed to get instrument info for price rounding",
+            {
+              symbol: params.symbol,
+              error: error instanceof Error ? error.message : String(error),
+              note: "Using original price without rounding",
+            }
+          );
         }
       }
 
@@ -207,7 +213,10 @@ export class LimitOrderExecutor {
 
       let result: OrderResult;
 
-      if (params.orderType === OrderType.Limit && params.limitOrderRetry?.enabled) {
+      if (
+        params.orderType === OrderType.Limit &&
+        params.limitOrderRetry?.enabled
+      ) {
         // Использовать retry логику для лимит-ордеров
         result = await this.orderService.placeLimitOrderWithRetry(orderParams);
       } else {
@@ -218,7 +227,11 @@ export class LimitOrderExecutor {
       // 6. Обработать результат
       if (result.success && result.orderId) {
         // Зарегистрировать в idempotency manager
-        idempotencyManager.registerOrder(clientOrderId, orderParams, result.orderId);
+        idempotencyManager.registerOrder(
+          clientOrderId,
+          orderParams,
+          result.orderId
+        );
 
         // Обновить state machine с orderId
         orderStateMachine.setOrderId(clientOrderId, result.orderId);
@@ -276,7 +289,8 @@ export class LimitOrderExecutor {
       }
     } catch (error) {
       // Обработка исключений
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
       orderStateMachine.transition(
         clientOrderId,
         OrderState.FAILED,
@@ -309,9 +323,13 @@ export class LimitOrderExecutor {
 
     const orderKey = orderId || clientOrderId;
     if (!orderKey) {
-      logWithContext(LogLevel.Warn, "Cannot cancel order: no orderId or clientOrderId", {
-        symbol,
-      });
+      logWithContext(
+        LogLevel.Warn,
+        "Cannot cancel order: no orderId or clientOrderId",
+        {
+          symbol,
+        }
+      );
       return;
     }
 
@@ -325,7 +343,10 @@ export class LimitOrderExecutor {
     }
 
     const currentState = orderStateMachine.getState(orderKey);
-    if (currentState === OrderState.FILLED || currentState === OrderState.CANCELED) {
+    if (
+      currentState === OrderState.FILLED ||
+      currentState === OrderState.CANCELED
+    ) {
       logWithContext(LogLevel.Warn, "Cannot cancel order in final state", {
         orderKey,
         state: currentState,
@@ -392,22 +413,30 @@ export class LimitOrderExecutor {
     // 2. Получить параметры оригинального ордера
     const orderData = orderStateMachine.getOrderData(orderId || clientOrderId);
     if (!orderData) {
-      logWithContext(LogLevel.Error, "Cannot move order: original order data not found", {
-        orderId,
-        clientOrderId,
-        symbol,
-      });
+      logWithContext(
+        LogLevel.Error,
+        "Cannot move order: original order data not found",
+        {
+          orderId,
+          clientOrderId,
+          symbol,
+        }
+      );
       return;
     }
 
     // 3. Получить параметры из idempotency manager
     const processedOrder = idempotencyManager.getProcessedOrder(clientOrderId);
     if (!processedOrder || !processedOrder.params) {
-      logWithContext(LogLevel.Error, "Cannot move order: original params not found", {
-        orderId,
-        clientOrderId,
-        symbol,
-      });
+      logWithContext(
+        LogLevel.Error,
+        "Cannot move order: original params not found",
+        {
+          orderId,
+          clientOrderId,
+          symbol,
+        }
+      );
       return;
     }
 
@@ -502,55 +531,93 @@ export class LimitOrderExecutor {
     // Перейти в новое состояние если нужно
     if (newState) {
       const currentState = orderStateMachine.getState(orderId);
-      if (currentState !== newState) {
-        if (orderStateMachine.canTransition(orderId, newState)) {
-          orderStateMachine.transition(
+
+      // Prevent duplicate state transitions and events
+      // If already in final state (FILLED, CANCELED, etc.), skip processing
+      if (currentState === newState) {
+        logWithContext(
+          LogLevel.Debug,
+          "Order already in target state, skipping duplicate update",
+          {
             orderId,
-            newState,
-            `Exchange update: ${status}`
-          );
-
-          // Очистить таймаут при финальных состояниях
-          if (
-            newState === OrderState.FILLED ||
-            newState === OrderState.CANCELED ||
-            newState === OrderState.REJECTED ||
-            newState === OrderState.FAILED
-          ) {
-            this.clearOrderTimeout(orderId);
+            symbol,
+            state: currentState,
+            status,
           }
+        );
+        return;
+      }
 
-          // Эмитнуть соответствующие события
-          if (newState === OrderState.FILLED) {
-            const data = orderStateMachine.getOrderData(orderId);
-            orderEventBus.emitLifecycleEvent(OrderLifecycleEvent.ORDER_FILLED, {
-              orderId,
-              clientOrderId,
-              symbol,
-              state: OrderState.FILLED,
-              filledQty: data?.filledQty,
-              totalQty: data?.totalQty,
-              filledPrice: data?.filledPrice,
-              timestamp: Date.now(),
-            });
-          } else if (newState === OrderState.CANCELED) {
-            orderEventBus.emitLifecycleEvent(OrderLifecycleEvent.ORDER_CANCELED, {
-              orderId,
-              clientOrderId,
-              symbol,
-              state: OrderState.CANCELED,
-              timestamp: Date.now(),
-            });
-          } else if (newState === OrderState.REJECTED) {
-            orderEventBus.emitLifecycleEvent(OrderLifecycleEvent.ORDER_REJECTED, {
-              orderId,
-              clientOrderId,
-              symbol,
-              state: OrderState.REJECTED,
-              timestamp: Date.now(),
-            });
+      // Additional check: if already in FILLED state, don't process any more updates
+      if (currentState === OrderState.FILLED) {
+        logWithContext(
+          LogLevel.Debug,
+          "Order already filled, ignoring subsequent updates",
+          {
+            orderId,
+            symbol,
+            status,
           }
+        );
+        return;
+      }
+
+      if (orderStateMachine.canTransition(orderId, newState)) {
+        orderStateMachine.transition(
+          orderId,
+          newState,
+          `Exchange update: ${status}`
+        );
+
+        // Очистить таймаут при финальных состояниях
+        if (
+          newState === OrderState.FILLED ||
+          newState === OrderState.CANCELED ||
+          newState === OrderState.REJECTED ||
+          newState === OrderState.FAILED
+        ) {
+          this.clearOrderTimeout(orderId);
         }
+
+        // Эмитнуть соответствующие события
+        // Only emit if we actually transitioned (not already in that state)
+        if (newState === OrderState.FILLED) {
+          const data = orderStateMachine.getOrderData(orderId);
+          orderEventBus.emitLifecycleEvent(OrderLifecycleEvent.ORDER_FILLED, {
+            orderId,
+            clientOrderId,
+            symbol,
+            state: OrderState.FILLED,
+            filledQty: data?.filledQty,
+            totalQty: data?.totalQty,
+            filledPrice: data?.filledPrice,
+            timestamp: Date.now(),
+          });
+        } else if (newState === OrderState.CANCELED) {
+          orderEventBus.emitLifecycleEvent(OrderLifecycleEvent.ORDER_CANCELED, {
+            orderId,
+            clientOrderId,
+            symbol,
+            state: OrderState.CANCELED,
+            timestamp: Date.now(),
+          });
+        } else if (newState === OrderState.REJECTED) {
+          orderEventBus.emitLifecycleEvent(OrderLifecycleEvent.ORDER_REJECTED, {
+            orderId,
+            clientOrderId,
+            symbol,
+            state: OrderState.REJECTED,
+            timestamp: Date.now(),
+          });
+        }
+      } else {
+        logWithContext(LogLevel.Warn, "Invalid state transition attempted", {
+          orderId,
+          symbol,
+          currentState,
+          newState,
+          status,
+        });
       }
     }
   }
@@ -630,39 +697,41 @@ export class LimitOrderExecutor {
    * Настроить обработчик таймаутов
    */
   private setupTimeoutHandler(): void {
-    orderEventBus.on(ExchangeEvent.TIMEOUT, (data: { orderId: string; symbol: string }) => {
-      const { orderId, symbol } = data;
-      const orderData = orderStateMachine.getOrderData(orderId);
-      if (!orderData) {
-        return;
-      }
+    orderEventBus.on(
+      ExchangeEvent.TIMEOUT,
+      (data: { orderId: string; symbol: string }) => {
+        const { orderId, symbol } = data;
+        const orderData = orderStateMachine.getOrderData(orderId);
+        if (!orderData) {
+          return;
+        }
 
-      const state = orderStateMachine.getState(orderId);
-      logWithContext(LogLevel.Info, "Processing order timeout", {
-        orderId,
-        symbol,
-        state,
-      });
+        const state = orderStateMachine.getState(orderId);
+        logWithContext(LogLevel.Info, "Processing order timeout", {
+          orderId,
+          symbol,
+          state,
+        });
 
-      // По умолчанию отменяем ордер при таймауте
-      // Можно настроить другую логику (например, market fallback)
-      if (state === OrderState.OPEN || state === OrderState.PARTIAL) {
-        const cancelCommand: QueuedCommand = {
-          id: `timeout_cancel_${Date.now()}_${Math.random()}`,
-          type: OrderCommandEvent.CANCEL_ORDER,
-          data: {
-            orderId,
-            clientOrderId: orderData.clientOrderId,
-            symbol,
-            reason: "Order timeout",
+        // По умолчанию отменяем ордер при таймауте
+        // Можно настроить другую логику (например, market fallback)
+        if (state === OrderState.OPEN || state === OrderState.PARTIAL) {
+          const cancelCommand: QueuedCommand = {
+            id: `timeout_cancel_${Date.now()}_${Math.random()}`,
+            type: OrderCommandEvent.CANCEL_ORDER,
+            data: {
+              orderId,
+              clientOrderId: orderData.clientOrderId,
+              symbol,
+              reason: "Order timeout",
+              timestamp: Date.now(),
+            },
             timestamp: Date.now(),
-          },
-          timestamp: Date.now(),
-        };
+          };
 
-        commandQueue.enqueue(cancelCommand);
+          commandQueue.enqueue(cancelCommand);
+        }
       }
-    });
+    );
   }
 }
-

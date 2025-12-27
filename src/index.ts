@@ -234,20 +234,20 @@ app.post(
         .update(payloadString)
         .digest("hex");
 
-      const webhookDedup = idempotencyManager.isDuplicateWebhook(payloadHash);
-      if (webhookDedup.isDuplicate) {
-        logWithContext(LogLevel.Warn, "Duplicate webhook request rejected", {
-          payloadHash,
-          existingClientOrderId: webhookDedup.existingClientOrderId,
-          ip: req.ip,
-        });
+      // const webhookDedup = idempotencyManager.isDuplicateWebhook(payloadHash);
+      // if (webhookDedup.isDuplicate) {
+      //   logWithContext(LogLevel.Warn, "Duplicate webhook request rejected", {
+      //     payloadHash,
+      //     existingClientOrderId: webhookDedup.existingClientOrderId,
+      //     ip: req.ip,
+      //   });
 
-        return res.status(409).json({
-          status: "duplicate",
-          message: "This webhook was already processed",
-          existingClientOrderId: webhookDedup.existingClientOrderId,
-        });
-      }
+      //   return res.status(409).json({
+      //     status: "duplicate",
+      //     message: "This webhook was already processed",
+      //     existingClientOrderId: webhookDedup.existingClientOrderId,
+      //   });
+      // }
 
       const { action, symbol } = validationResult.normalizedData!;
 
