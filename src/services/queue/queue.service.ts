@@ -257,8 +257,13 @@ export class QueueManager {
    * @param symbol - Trading symbol
    * @param orderId - Order ID
    * @param filledPrice - Optional filled price (from WebSocket avgPrice) to pass to next order
+   * @returns true if order was actually marked as filled (not already filled), false otherwise
    */
-  markOrderFilled(symbol: string, orderId: string, filledPrice?: number): void {
+  markOrderFilled(
+    symbol: string,
+    orderId: string,
+    filledPrice?: number
+  ): boolean {
     // First check if order is already marked as filled to prevent duplicate processing
     const existingRequest = this.processor.findRequest(
       symbol,
@@ -268,7 +273,7 @@ export class QueueManager {
     );
 
     if (existingRequest) {
-      return;
+      return false;
     }
 
     // Find request by current orderId or any orderId in history (for retry)
@@ -320,7 +325,10 @@ export class QueueManager {
           );
         });
       });
+      return true;
     }
+
+    return false;
   }
 
   /**
@@ -626,6 +634,9 @@ export class QueueManager {
       for (const request of unfilledOrders) {
         if (!request.orderId || !request.orderParams) continue;
 
+        // Skip if order was already marked as filled (race condition protection)
+        if (request.orderFilled === true) continue;
+
         try {
           // Check if order is filled
           // Pass orderType to help interpret "not found" status
@@ -638,13 +649,45 @@ export class QueueManager {
 
           if (orderStatus.filled) {
             const filledPrice = orderStatus.filledPrice;
-            this.markOrderFilled(symbol, request.orderId, filledPrice);
-            logWithContext(LogLevel.Info, "Pending order filled and marked", {
+            const wasMarked = this.markOrderFilled(
               symbol,
-              orderId: request.orderId,
-              side: request.orderSide,
-              filledPrice: filledPrice?.toFixed(2),
-            });
+              request.orderId,
+              filledPrice
+            );
+            if (wasMarked) {
+              logWithContext(LogLevel.Info, "Pending order filled and marked", {
+                symbol,
+                orderId: request.orderId,
+                side: request.orderSide,
+                filledPrice: filledPrice?.toFixed(2),
+              });
+
+              // Immediately re-check if all pending orders are cleared
+              // This allows us to exit early instead of waiting for the next interval
+              const hasPending = await this.hasPendingOrders(symbol, true);
+              if (!hasPending) {
+                // Clean up waiter
+                if (wakeUpResolver) {
+                  const waiters = this.pendingOrderWaiters.get(symbol);
+                  if (waiters) {
+                    const index = waiters.indexOf(wakeUpResolver);
+                    if (index > -1) {
+                      waiters.splice(index, 1);
+                    }
+                    if (waiters.length === 0) {
+                      this.pendingOrderWaiters.delete(symbol);
+                    }
+                  }
+                }
+
+                logWithContext(LogLevel.Info, "All pending orders cleared", {
+                  symbol,
+                  waitTime: Date.now() - startTime,
+                  method: "Order filled and checked",
+                });
+                return true;
+              }
+            }
             break;
           }
 
