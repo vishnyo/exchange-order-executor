@@ -91,8 +91,13 @@ const PORT = parseInt(process.env.PORT || String(DEFAULT_PORT), 10);
 
 // Configure queue manager with order status checkers (using adapter for function-based API)
 const orderStatusChecker = new OrderStatusCheckerAdapter(
-  async (orderId: string, symbol: string) => {
-    return await checkOrderStatusRequest(requestServiceConfig, orderId, symbol);
+  async (orderId: string, symbol: string, orderType?: OrderType) => {
+    return await checkOrderStatusRequest(
+      requestServiceConfig,
+      orderId,
+      symbol,
+      orderType
+    );
   },
   async (symbol: string) => {
     return await bybitClient.getOpenOrders(symbol);
@@ -519,7 +524,8 @@ async function processWebhookRequest(
             const orderStatus = await checkOrderStatusRequest(
               requestServiceConfig,
               result.orderId,
-              symbol
+              symbol,
+              orderType
             );
             if (orderStatus.filled) {
               // Don't remove from pending yet - let the next order check see it first
@@ -669,7 +675,8 @@ async function processWebhookRequest(
             const orderStatus = await checkOrderStatusRequest(
               requestServiceConfig,
               result.orderId,
-              symbol
+              symbol,
+              orderType
             );
             if (orderStatus.filled) {
               // Don't remove from pending yet - let the next order check see it first
@@ -748,7 +755,8 @@ async function processWebhookRequest(
             const orderStatus = await checkOrderStatusRequest(
               requestServiceConfig,
               result.orderId,
-              symbol
+              symbol,
+              OrderType.Market // Close orders are always Market
             );
             if (orderStatus.filled) {
               // Don't remove from pending yet - let the next order check see it first

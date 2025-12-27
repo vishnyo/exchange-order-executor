@@ -215,12 +215,14 @@ export async function placeOrderRequest(
  * @param config - Request service configuration
  * @param orderId - Order ID to check
  * @param symbol - Trading symbol
+ * @param orderType - Optional order type (Market/Limit) - used to interpret "not found" status
  * @returns Order status response
  */
 export async function checkOrderStatusRequest(
   config: RequestServiceConfig,
   orderId: string,
-  symbol: string
+  symbol: string,
+  orderType?: OrderType
 ): Promise<OrderStatusResponse> {
   const { bybitClient } = config;
 
@@ -228,9 +230,10 @@ export async function checkOrderStatusRequest(
     logWithContext(LogLevel.Debug, "Checking order status", {
       orderId,
       symbol,
+      orderType: orderType || "unknown",
     });
 
-    const status = await bybitClient.getOrderStatus(orderId, symbol);
+    const status = await bybitClient.getOrderStatus(orderId, symbol, orderType);
 
     if (status.success) {
       logWithContext(LogLevel.Debug, "Order status retrieved", {

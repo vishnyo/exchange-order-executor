@@ -21,7 +21,7 @@ import {
   MAX_RETRY_ATTEMPTS,
 } from "../../core/constants";
 import type { QueuedRequest } from "./queue.types";
-import { QueueStatus, Action, OrderType } from "../../core/types";
+import { QueueStatus, Action, OrderType, OrderStatus } from "../../core/types";
 import type { PlaceOrderParams } from "../../core/types";
 import { LogLevel } from "../../infrastructure/logger/logger.types";
 import type {
@@ -645,10 +645,14 @@ export class QueueManager {
 
         try {
           // Check if order is filled
+          // Pass orderType to help interpret "not found" status
+          // Market orders that are not found are likely filled (they execute immediately)
           const orderStatus = await this.orderStatusChecker.checkOrderStatus(
             request.orderId,
-            symbol
+            symbol,
+            request.orderParams?.orderType
           );
+
           if (orderStatus.filled) {
             const filledPrice = orderStatus.filledPrice;
             this.markOrderFilled(symbol, request.orderId, filledPrice);
@@ -754,9 +758,11 @@ export class QueueManager {
       try {
         // Event Bus handles fill detection via WebSocket
         // Use REST API as fallback to check order status
+        // Pass orderType to help interpret "not found" status
         const orderStatus = await this.orderStatusChecker.checkOrderStatus(
           request.orderId,
-          symbol
+          symbol,
+          request.orderParams?.orderType
         );
         if (orderStatus.filled) {
           const filledPrice = orderStatus.filledPrice;

@@ -11,8 +11,15 @@ import type { PlaceOrderParams, OrderResult, OrderStatusResponse } from "../../c
 export interface IOrderStatusChecker {
   /**
    * Check the status of a specific order
+   * @param orderId - Order ID to check
+   * @param symbol - Trading symbol
+   * @param orderType - Optional order type (Market/Limit) - used to interpret "not found" status
    */
-  checkOrderStatus(orderId: string, symbol: string): Promise<OrderStatusResponse>;
+  checkOrderStatus(
+    orderId: string,
+    symbol: string,
+    orderType?: OrderType
+  ): Promise<OrderStatusResponse>;
 
   /**
    * Check all open orders for a symbol

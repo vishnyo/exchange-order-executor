@@ -13,7 +13,8 @@ export class OrderStatusCheckerAdapter implements IOrderStatusChecker {
   constructor(
     private checkOrderStatusFn: (
       orderId: string,
-      symbol: string
+      symbol: string,
+      orderType?: OrderType
     ) => Promise<OrderStatusResponse>,
     private checkOpenOrdersFn: (symbol: string) => Promise<{
       retCode: number;
@@ -23,9 +24,10 @@ export class OrderStatusCheckerAdapter implements IOrderStatusChecker {
 
   async checkOrderStatus(
     orderId: string,
-    symbol: string
+    symbol: string,
+    orderType?: OrderType
   ): Promise<OrderStatusResponse> {
-    return this.checkOrderStatusFn(orderId, symbol);
+    return this.checkOrderStatusFn(orderId, symbol, orderType);
   }
 
   async checkOpenOrders(symbol: string): Promise<{

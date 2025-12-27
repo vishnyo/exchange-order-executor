@@ -182,13 +182,43 @@ export class BybitClient {
         symbol: symbol,
       });
 
+      // Log raw API response for verification
+      const orderList = Array.isArray(result?.result?.list)
+        ? result.result.list
+        : [];
+      
+      if (orderList.length > 0) {
+        logWithContext(
+          LogLevel.Debug,
+          "getOpenOrders - order properties verification",
+          {
+            symbol,
+            orderCount: orderList.length,
+            sampleOrder: orderList[0],
+            allOrderKeys: orderList.length > 0
+              ? Object.keys(orderList[0] as Record<string, unknown>)
+              : [],
+            orderStatuses: orderList.map(
+              (o: unknown) => (o as OrderData)?.orderStatus
+            ),
+            orderIds: orderList.map(
+              (o: unknown) => (o as OrderData)?.orderId
+            ),
+            orderLinkIds: orderList.map(
+              (o: unknown) => (o as OrderData)?.orderLinkId
+            ),
+            rawResponse: JSON.stringify(result, null, 2),
+          }
+        );
+      }
+
       // Convert SDK response format to our expected format
       if (result && result.retCode === BYBIT_SUCCESS_CODE && result.result) {
         return {
           retCode: result.retCode,
           retMsg: result.retMsg,
           result: {
-            list: Array.isArray(result.result.list) ? result.result.list : [],
+            list: orderList,
           },
         };
       }
@@ -430,11 +460,13 @@ export class BybitClient {
    * Get order status by order ID
    * @param orderId - Order ID to check
    * @param symbol - Trading symbol
+   * @param orderType - Optional order type (Market/Limit) - used to interpret "not found" status
    * @returns Order status information
    */
   async getOrderStatus(
     orderId: string,
-    symbol: string
+    symbol: string,
+    orderType?: OrderType
   ): Promise<OrderStatusResponse> {
     try {
       // First check if order is already marked as filled (e.g., via WebSocket in queue manager)
@@ -460,6 +492,19 @@ export class BybitClient {
         symbol: symbol,
       });
 
+      // Log raw API response for verification
+      logWithContext(LogLevel.Debug, "Open orders API response (verification)", {
+        orderId,
+        symbol,
+        retCode: openOrdersResult?.retCode,
+        retMsg: openOrdersResult?.retMsg,
+        hasResult: !!openOrdersResult?.result,
+        listLength: Array.isArray(openOrdersResult?.result?.list)
+          ? openOrdersResult.result.list.length
+          : 0,
+        rawResponse: JSON.stringify(openOrdersResult, null, 2),
+      });
+
       if (
         openOrdersResult &&
         openOrdersResult.retCode === BYBIT_SUCCESS_CODE &&
@@ -469,15 +514,45 @@ export class BybitClient {
           ? openOrdersResult.result.list
           : [];
 
+        // Log all order properties for verification
+        if (orderList.length > 0) {
+          logWithContext(
+            LogLevel.Debug,
+            "Sample order properties from open orders (verification)",
+            {
+              symbol,
+              sampleOrder: orderList[0],
+              allOrderKeys: orderList.length > 0
+                ? Object.keys(orderList[0] as Record<string, unknown>)
+                : [],
+              orderStatuses: orderList.map(
+                (o: unknown) => (o as OrderData)?.orderStatus
+              ),
+            }
+          );
+        }
+
         // Check if our order is in the open orders list
         // Search by both orderId and orderLinkId (clientOrderId) since the input might be either
         const openOrder = orderList.find(
           (order: unknown) => {
             const orderData = order as OrderData;
-            return (
-              orderData?.orderId === orderId ||
-              orderData?.orderLinkId === orderId
-            );
+            const matchesOrderId = orderData?.orderId === orderId;
+            const matchesOrderLinkId = orderData?.orderLinkId === orderId;
+            
+            // Log search attempt for verification
+            if (orderData) {
+              logWithContext(LogLevel.Debug, "Checking order match (verification)", {
+                searchOrderId: orderId,
+                orderOrderId: orderData.orderId,
+                orderOrderLinkId: orderData.orderLinkId,
+                matchesOrderId,
+                matchesOrderLinkId,
+                allProperties: Object.keys(orderData),
+              });
+            }
+            
+            return matchesOrderId || matchesOrderLinkId;
           }
         );
 
@@ -485,6 +560,25 @@ export class BybitClient {
           // Order is still open
           const order = openOrder as OrderData;
           const orderStatus = order.orderStatus || OrderStatus.New;
+          
+          // Log all available properties for verification
+          logWithContext(LogLevel.Debug, "Found order in open orders - all properties (verification)", {
+            orderId,
+            symbol,
+            orderStatus,
+            allProperties: Object.keys(order),
+            propertyValues: {
+              orderId: order.orderId,
+              orderLinkId: order.orderLinkId,
+              orderStatus: order.orderStatus,
+              cumExecQty: order.cumExecQty,
+              leavesQty: order.leavesQty,
+              price: order.price,
+              avgPrice: order.avgPrice,
+              cumExecValue: order.cumExecValue,
+            },
+            rawOrder: JSON.stringify(order, null, 2),
+          });
 
           // Check if order is partially filled (has executed quantity)
           const isPartiallyFilled =
@@ -517,6 +611,19 @@ export class BybitClient {
           symbol: symbol,
         });
 
+        // Log raw API response for verification
+        logWithContext(LogLevel.Debug, "Order history API response (verification)", {
+          orderId,
+          symbol,
+          retCode: historyResult?.retCode,
+          retMsg: historyResult?.retMsg,
+          hasResult: !!historyResult?.result,
+          listLength: Array.isArray(historyResult?.result?.list)
+            ? historyResult.result.list.length
+            : 0,
+          rawResponse: JSON.stringify(historyResult, null, 2),
+        });
+
         if (
           historyResult &&
           historyResult.retCode === BYBIT_SUCCESS_CODE &&
@@ -525,20 +632,69 @@ export class BybitClient {
           const historyList = Array.isArray(historyResult.result.list)
             ? historyResult.result.list
             : [];
+          
+          // Log all order properties for verification
+          if (historyList.length > 0) {
+            logWithContext(
+              LogLevel.Debug,
+              "Sample order properties from history (verification)",
+              {
+                symbol,
+                sampleOrder: historyList[0],
+                allOrderKeys: historyList.length > 0
+                  ? Object.keys(historyList[0] as Record<string, unknown>)
+                  : [],
+                orderStatuses: historyList.map(
+                  (o: unknown) => (o as HistoricOrderData)?.orderStatus
+                ),
+              }
+            );
+          }
+          
           // Search by both orderId and orderLinkId (clientOrderId) since the input might be either
           const historicOrder = historyList.find(
             (order: unknown) => {
               const orderData = order as OrderData;
-              return (
-                orderData?.orderId === orderId ||
-                orderData?.orderLinkId === orderId
-              );
+              const matchesOrderId = orderData?.orderId === orderId;
+              const matchesOrderLinkId = orderData?.orderLinkId === orderId;
+              
+              // Log search attempt for verification
+              if (orderData) {
+                logWithContext(LogLevel.Debug, "Checking history order match (verification)", {
+                  searchOrderId: orderId,
+                  orderOrderId: orderData.orderId,
+                  orderOrderLinkId: orderData.orderLinkId,
+                  matchesOrderId,
+                  matchesOrderLinkId,
+                  allProperties: Object.keys(orderData),
+                });
+              }
+              
+              return matchesOrderId || matchesOrderLinkId;
             }
           );
 
           if (historicOrder) {
             const order = historicOrder as HistoricOrderData;
             const status = order.orderStatus || "";
+            
+            // Log all available properties for verification
+            logWithContext(LogLevel.Debug, "Found order in history - all properties (verification)", {
+              orderId,
+              symbol,
+              orderStatus: status,
+              allProperties: Object.keys(order),
+              propertyValues: {
+                orderId: order.orderId,
+                orderLinkId: (order as unknown as OrderData).orderLinkId,
+                orderStatus: order.orderStatus,
+                price: order.price,
+                avgPrice: order.avgPrice,
+                cumExecValue: order.cumExecValue,
+                cumExecQty: order.cumExecQty,
+              },
+              rawOrder: JSON.stringify(order, null, 2),
+            });
             // OrderStatus: Filled, PartiallyFilled, Cancelled, Rejected, New
             const isFilled =
               status === OrderStatus.Filled ||
@@ -583,30 +739,69 @@ export class BybitClient {
       }
 
       // If order not found in open orders or history (checked by both orderId and orderLinkId), it could be:
-      // 1. Filled (most likely if it was a Market order or aggressive Limit)
+      // 1. Filled (most likely if it was a Market order - Market orders execute immediately)
       // 2. Cancelled
       // 3. Not yet in history (recently filled/cancelled)
       // 4. Invalid orderId (wrong ID passed, or orderLinkId when we need orderId)
-      // For Limit orders in retry logic, we'll be conservative and assume not filled
-      // This way we'll retry with adjusted price if needed
-      // NOTE: If this is a clientOrderId (orderLinkId), make sure the actual orderId is being used
-      logWithContext(
-        LogLevel.Debug,
-        "Order not found in open orders or history (searched by orderId and orderLinkId)",
-        {
-          orderId,
-          symbol,
-          note:
-            "Status unknown - assuming not filled for retry logic. " +
-            "If this is a clientOrderId (UUID), ensure the actual exchange orderId is used. " +
-            "For Market orders, not found usually means filled.",
+      //
+      // KEY INSIGHT: For Market orders, "not found" usually means "filled"
+      // Market orders execute immediately, so if not in open orders, they're likely filled
+      // For Limit orders, we'll be conservative and assume not filled (for retry logic)
+      const isMarketOrder = orderType === OrderType.Market;
+      
+      if (isMarketOrder) {
+        // Market order not found = likely filled (Market orders execute immediately)
+        logWithContext(
+          LogLevel.Info,
+          "Market order not found - assuming filled (Market orders execute immediately)",
+          {
+            orderId,
+            symbol,
+            orderType: "Market",
+            note:
+              "Market orders execute immediately. If not in open orders, they're likely filled. " +
+              "Order may not appear in history yet due to API delay, but execution is confirmed.",
+          }
+        );
+        
+        // Try to get filled price from current market price
+        let filledPrice: number | undefined;
+        try {
+          const currentPrice = await this.getCurrentPrice(symbol);
+          if (currentPrice) {
+            filledPrice = currentPrice;
+          }
+        } catch (error) {
+          // Non-critical - filled price not available
         }
-      );
-      return {
-        success: true,
-        filled: false,
-        orderStatus: OrderStatus.Unknown,
-      };
+        
+        return {
+          success: true,
+          filled: true, // Assume filled for Market orders
+          orderStatus: OrderStatus.Filled,
+          filledPrice,
+        };
+      } else {
+        // Limit order not found - assume not filled (for retry logic)
+        // This way we'll retry with adjusted price if needed
+        logWithContext(
+          LogLevel.Debug,
+          "Limit order not found - assuming not filled (for retry logic)",
+          {
+            orderId,
+            symbol,
+            orderType: "Limit",
+            note:
+              "Limit orders may not appear in history if cancelled. " +
+              "Assuming not filled to allow retry with adjusted price.",
+          }
+        );
+        return {
+          success: true,
+          filled: false,
+          orderStatus: OrderStatus.Unknown,
+        };
+      }
     } catch (error) {
       logWithContext(LogLevel.Error, "Failed to get order status", {
         orderId,

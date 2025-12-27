@@ -20,7 +20,8 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
-    "test:scenario": "ts-node test-scenario.ts"
+    "test:scenario": "ts-node test-scenario.ts",
+    "verify-api": "ts-node verify-bybit-api.ts"
   },
   "keywords": [
     "tradingview",
