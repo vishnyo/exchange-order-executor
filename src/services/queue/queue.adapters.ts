@@ -3,7 +3,7 @@
  * Converts function-based APIs to interface-based APIs for dependency injection
  */
 
-import type { PlaceOrderParams, OrderResult, OrderStatusResponse } from "../../core/types";
+import type { PlaceOrderParams, OrderResult, OrderStatusResponse, OrderType } from "../../core/types";
 import type { IOrderStatusChecker, IOrderOperations } from "./queue.interfaces";
 
 /**

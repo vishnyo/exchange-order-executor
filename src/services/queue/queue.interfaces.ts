@@ -3,7 +3,7 @@
  * Defines interfaces for dependency injection to improve testability
  */
 
-import type { PlaceOrderParams, OrderResult, OrderStatusResponse } from "../../core/types";
+import type { PlaceOrderParams, OrderResult, OrderStatusResponse, OrderType } from "../../core/types";
 
 /**
  * Interface for checking order status
