@@ -557,13 +557,85 @@ export class BybitClient {
       // 2. Cancelled
       // 3. Not yet in history (recently filled/cancelled)
       // 4. Invalid orderId (wrong ID passed, or orderLinkId when we need orderId)
+      // 5. Order that closed a position (may not appear in history)
       //
       // KEY INSIGHT: For Market orders, "not found" usually means "filled"
       // Market orders execute immediately, so if not in open orders, they're likely filled
       // For Limit orders, we'll be conservative and assume not filled (for retry logic)
+      // SPECIAL CASE: Orders that close positions may not appear in history - check position status
       const isMarketOrder = orderType === OrderType.Market;
 
       if (isMarketOrder) {
+        // For Market orders, check if position was closed as additional confirmation
+        // Orders that close positions may not appear in order history (as seen in testing)
+        // This is a fallback check to confirm the order filled by verifying position status
+        try {
+          const positions = await this.getPositions(symbol);
+          const positionsResult = positions as PositionsResponse;
+
+          if (
+            positionsResult.retCode === BYBIT_SUCCESS_CODE &&
+            positionsResult.result?.list
+          ) {
+            const positionList = positionsResult.result.list;
+            const position = positionList.find((p) => p.symbol === symbol);
+            const positionSize = position
+              ? parseFloat(position.size || "0")
+              : 0;
+
+            // If position size is 0, it could mean:
+            // 1. Order closed the position (if there was one before)
+            // 2. No position exists (if there wasn't one before)
+            //
+            // Since Market orders execute immediately and this one is not found,
+            // and position is closed, it's likely the order closed the position.
+            // This is especially relevant because orders that close positions may disappear from history.
+            if (positionSize === 0) {
+              logWithContext(
+                LogLevel.Info,
+                "Market order not found and position is closed - assuming filled (order may have closed position)",
+                {
+                  orderId,
+                  symbol,
+                  orderType: "Market",
+                  positionSize: 0,
+                  note:
+                    "Market orders that close positions may not appear in order history. " +
+                    "Position status (closed) suggests order filled successfully.",
+                }
+              );
+
+              // Try to get filled price from current market price
+              let filledPrice: number | undefined;
+              try {
+                const currentPrice = await this.getCurrentPrice(symbol);
+                if (currentPrice) {
+                  filledPrice = currentPrice;
+                }
+              } catch (error) {
+                // Non-critical - filled price not available
+              }
+
+              return {
+                success: true,
+                filled: true,
+                orderStatus: OrderStatus.Filled,
+                filledPrice,
+              };
+            }
+          }
+        } catch (positionError) {
+          // If we can't check position, continue with normal Market order assumption
+          logWithContext(LogLevel.Warn, "Could not check position status", {
+            orderId,
+            symbol,
+            error:
+              positionError instanceof Error
+                ? positionError.message
+                : String(positionError),
+          });
+        }
+
         // Market order not found = likely filled (Market orders execute immediately)
         logWithContext(
           LogLevel.Info,
