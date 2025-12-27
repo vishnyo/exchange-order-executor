@@ -72,6 +72,7 @@ export interface OrderStatusResponse {
 
 export interface OrderData {
   orderId?: string;
+  orderLinkId?: string; // clientOrderId in Bybit API
   orderStatus?: string;
   cumExecQty?: string;
   leavesQty?: string;
@@ -178,6 +179,7 @@ export interface SubmitOrderData {
 
 export interface HistoricOrderData {
   orderId?: string;
+  orderLinkId?: string; // clientOrderId in Bybit API
   orderStatus?: string;
   avgPrice?: string;
   price?: string;
