@@ -86,13 +86,6 @@ export class QueueProcessor {
 
     // Mark as processing
     request.status = QueueStatus.Processing;
-    logWithContext(LogLevel.Info, "Order execution started", {
-      symbol,
-      action: request.action,
-      queuePosition: pendingIndex + 1,
-      totalInQueue: queue.length,
-      status: QueueStatus.Processing,
-    });
 
     try {
       // Add timeout to handler
@@ -108,12 +101,6 @@ export class QueueProcessor {
 
       // Mark as completed
       request.status = QueueStatus.Completed;
-      logWithContext(LogLevel.Info, "Order execution completed", {
-        symbol,
-        action: request.action,
-        orderId: request.orderId,
-        status: QueueStatus.Completed,
-      });
 
       request.resolve(result);
     } catch (error) {

@@ -34,15 +34,6 @@ export async function placeOrderRequest(
   params: PlaceOrderParams
 ): Promise<OrderResult> {
   try {
-    logWithContext(LogLevel.Info, "Placing order request", {
-      symbol: params.symbol,
-      side: params.action,
-      orderType: params.orderType,
-      quantity: params.quantity,
-      price: params.price,
-      clientOrderId: params.clientOrderId,
-    });
-
     // 1. Генерировать или использовать clientOrderId
     const strategyId = params.clientOrderId?.split("_")[0] || "webhook";
     const clientOrderId =
@@ -179,14 +170,7 @@ export async function placeOrderRequest(
       commandQueue.enqueue(command);
     });
 
-    if (result.success) {
-      logWithContext(LogLevel.Info, "Order placed successfully", {
-        symbol: params.symbol,
-        orderId: result.orderId,
-        filled: result.filled,
-        filledPrice: result.filledPrice,
-      });
-    } else {
+    if (!result.success) {
       logWithContext(LogLevel.Error, "Order placement failed", {
         symbol: params.symbol,
         error: result.error,

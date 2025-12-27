@@ -103,17 +103,6 @@ export class OrderService {
       );
     }
 
-    // Debug logging for quantity truncation
-    if (result !== quantity) {
-      logWithContext(LogLevel.Debug, "Quantity truncated down", {
-        originalQuantity: quantity,
-        truncatedQuantity: result,
-        qtyStep,
-        step,
-        calculation: `floor(${quantity} / ${step}) * ${step} = ${rounded} -> truncate to 2 decimals = ${result}`,
-        method: "truncate (cut off, not round)",
-      });
-    }
 
     return result;
   }
@@ -190,17 +179,6 @@ export class OrderService {
         reasons.push(
           `Truncated from ${originalQty} to ${adjustedQuantity} (qtyStep: ${instrumentInfo.qtyStep}, max 2 decimals) - order size reduced to meet exchange requirements`
         );
-        logWithContext(
-          LogLevel.Info,
-          "Quantity truncated to qtyStep (max 2 decimals)",
-          {
-            symbol,
-            originalQuantity: originalQty,
-            adjustedQuantity,
-            qtyStep: instrumentInfo.qtyStep,
-            note: "Quantity was rounded DOWN to meet exchange requirements and limited to 2 decimal places. Order size was NOT increased.",
-          }
-        );
       }
     } else {
       // If no qtyStep, still truncate to 2 decimal places
@@ -210,16 +188,6 @@ export class OrderService {
         adjusted = true;
         reasons.push(
           `Truncated from ${originalQty} to ${adjustedQuantity} (max 2 decimals) - no qtyStep available`
-        );
-        logWithContext(
-          LogLevel.Info,
-          "Quantity truncated to 2 decimals (no qtyStep)",
-          {
-            symbol,
-            originalQuantity: originalQty,
-            adjustedQuantity,
-            note: "Quantity was truncated (cut off) to 2 decimal places. qtyStep not available from exchange.",
-          }
         );
       }
     }

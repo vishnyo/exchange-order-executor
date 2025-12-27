@@ -257,13 +257,6 @@ export class LimitOrderExecutor {
         if (params.orderType === OrderType.Limit) {
           this.setOrderTimeout(result.orderId, params.symbol, clientOrderId);
         }
-
-        logWithContext(LogLevel.Info, "Order placed successfully", {
-          orderId: result.orderId,
-          clientOrderId,
-          symbol: params.symbol,
-          state: OrderState.OPEN,
-        });
       } else {
         // Ошибка размещения
         orderStateMachine.transition(

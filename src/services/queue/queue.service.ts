@@ -247,14 +247,6 @@ export class QueueManager {
       }
     );
 
-    logWithContext(LogLevel.Info, "Order tracked in queue", {
-      symbol,
-      action,
-      orderId,
-      orderNumber: `#${orderNumber}`,
-      orderSide,
-    });
-
     // WebSocket updates are handled via Event Bus in index.ts
     // LimitOrderExecutor processes events and updates state machine
     // QueueManager receives updates through lifecycle events
@@ -276,15 +268,6 @@ export class QueueManager {
     );
 
     if (existingRequest) {
-      logWithContext(
-        LogLevel.Debug,
-        "Order already marked as filled, skipping duplicate fill notification",
-        {
-          symbol,
-          orderId,
-          orderNumber: existingRequest.orderNumber,
-        }
-      );
       return;
     }
 

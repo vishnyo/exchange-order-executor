@@ -435,14 +435,6 @@ export class BybitClient {
     try {
       // First check if order is already marked as filled (e.g., via WebSocket in queue manager)
       if (this.checkOrderFilledFn && this.checkOrderFilledFn(symbol, orderId)) {
-        logWithContext(
-          LogLevel.Debug,
-          "Order already marked as filled (likely via WebSocket), skipping REST API check",
-          {
-            orderId,
-            symbol,
-          }
-        );
         return {
           success: true,
           filled: true,

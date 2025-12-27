@@ -156,14 +156,6 @@ orderEventBus.onAllLifecycleEvents((event, data) => {
     if (data.clientOrderId && data.clientOrderId !== data.orderId) {
       orderStateMachine.removeOrder(data.clientOrderId);
     }
-
-    // Log order filled with number for visibility
-    logWithContext(LogLevel.Info, "✅ Order filled", {
-      symbol: data.symbol,
-      orderId: data.orderId,
-      filledPrice: data.filledPrice?.toFixed(2),
-      note: "Check queue logs for order number",
-    });
   } else if (event === OrderLifecycleEvent.ORDER_CANCELED) {
     queueManager.markOrderCanceled(data.symbol, data.orderId);
     // Очистить таймаут перед удалением из state machine
@@ -590,16 +582,6 @@ async function processWebhookRequest(
               }
             );
           }
-        } else if (orderType === OrderType.Limit) {
-          // Limit orders - track as pending, will be checked by pending order system
-          logWithContext(
-            LogLevel.Info,
-            "Limit sell order placed, tracking as pending",
-            {
-              symbol,
-              orderId: result.orderId,
-            }
-          );
         }
       }
     } else if (action === Action.Close) {
@@ -689,11 +671,6 @@ async function processWebhookRequest(
     }
 
     if (result.success) {
-      logWithContext(LogLevel.Info, "Trade executed successfully", {
-        symbol,
-        action,
-        orderId: result.orderId,
-      });
       return {
         status: 200,
         body: {

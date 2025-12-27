@@ -53,11 +53,6 @@ export class CommandQueue extends EventEmitter {
       this.queue.push(command);
     }
 
-    logWithContext(LogLevel.Debug, "Command enqueued", {
-      commandId: command.id,
-      type: command.type,
-      queueLength: this.queue.length,
-    });
 
     // Запустить обработку если не обрабатывается
     if (!this.processing) {
@@ -76,12 +71,6 @@ export class CommandQueue extends EventEmitter {
     this.processing = true;
     const command = this.queue.shift()!;
     this.currentCommand = command;
-
-    logWithContext(LogLevel.Debug, "Processing command", {
-      commandId: command.id,
-      type: command.type,
-      queueLength: this.queue.length,
-    });
 
     try {
       // Эмитнуть событие для обработки executor'ом

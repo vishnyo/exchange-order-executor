@@ -113,11 +113,6 @@ export class IdempotencyManager {
       timestamp: Date.now(),
       params,
     });
-
-    logWithContext(LogLevel.Debug, "Order registered for idempotency", {
-      clientOrderId,
-      orderId,
-    });
   }
 
   /**
@@ -184,10 +179,6 @@ export class IdempotencyManager {
       clientOrderId,
     });
 
-    logWithContext(LogLevel.Debug, "Webhook registered for deduplication", {
-      payloadHash,
-      clientOrderId,
-    });
   }
 
   /**
@@ -216,14 +207,6 @@ export class IdempotencyManager {
       }
     }
 
-    if (cleaned > 0 || webhooksCleaned > 0) {
-      logWithContext(LogLevel.Debug, "Idempotency cleanup completed", {
-        ordersCleaned: cleaned,
-        webhooksCleaned,
-        remainingOrders: this.processedOrders.size,
-        remainingWebhooks: this.processedWebhooks.size,
-      });
-    }
   }
 
   /**
