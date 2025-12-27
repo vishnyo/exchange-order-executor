@@ -499,35 +499,6 @@ export class LimitOrderExecutor {
     const clientOrderId = orderData.clientOrderId || orderId;
     const newState = OrderStateMachine.mapExchangeStatusToState(status);
 
-    // Обновить информацию о частичном исполнении
-    if (filledQty) {
-      const filledQtyNum = parseFloat(filledQty);
-      const filledPriceNum = avgPrice ? parseFloat(avgPrice) : undefined;
-
-      orderStateMachine.updatePartialFill(
-        orderId,
-        filledQtyNum,
-        filledPriceNum
-      );
-
-      // Если частично исполнен, эмитнуть событие
-      if (orderStateMachine.getState(orderId) === OrderState.PARTIAL) {
-        orderEventBus.emitLifecycleEvent(
-          OrderLifecycleEvent.ORDER_PARTIALLY_FILLED,
-          {
-            orderId,
-            clientOrderId,
-            symbol,
-            state: OrderState.PARTIAL,
-            filledQty: filledQtyNum,
-            totalQty: orderData.totalQty,
-            filledPrice: filledPriceNum,
-            timestamp: Date.now(),
-          }
-        );
-      }
-    }
-
     // Перейти в новое состояние если нужно
     if (newState) {
       const currentState = orderStateMachine.getState(orderId);
@@ -715,7 +686,7 @@ export class LimitOrderExecutor {
 
         // По умолчанию отменяем ордер при таймауте
         // Можно настроить другую логику (например, market fallback)
-        if (state === OrderState.OPEN || state === OrderState.PARTIAL) {
+        if (state === OrderState.OPEN) {
           const cancelCommand: QueuedCommand = {
             id: `timeout_cancel_${Date.now()}_${Math.random()}`,
             type: OrderCommandEvent.CANCEL_ORDER,

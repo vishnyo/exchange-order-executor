@@ -484,19 +484,11 @@ export class BybitClient {
           const order = openOrder as OrderData;
           const orderStatus = order.orderStatus || OrderStatus.New;
 
-          // Check if order is partially filled (has executed quantity)
-          const isPartiallyFilled =
-            order.cumExecQty &&
-            parseFloat(order.cumExecQty) > 0 &&
-            order.leavesQty &&
-            parseFloat(order.leavesQty) > 0;
-
           logWithContext(LogLevel.Debug, "Order is open", {
             orderId,
             orderStatus,
             cumExecQty: order.cumExecQty,
             leavesQty: order.leavesQty,
-            isPartiallyFilled,
           });
 
           return {

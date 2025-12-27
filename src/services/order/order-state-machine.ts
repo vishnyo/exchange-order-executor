@@ -30,11 +30,7 @@ const VALID_TRANSITIONS: Map<OrderState, Set<OrderState>> = new Map([
     OrderState.PLACING,
     new Set([OrderState.OPEN, OrderState.REJECTED, OrderState.FAILED]),
   ],
-  [
-    OrderState.OPEN,
-    new Set([OrderState.PARTIAL, OrderState.FILLED, OrderState.CANCELED]),
-  ],
-  [OrderState.PARTIAL, new Set([OrderState.FILLED, OrderState.CANCELED])],
+  [OrderState.OPEN, new Set([OrderState.FILLED, OrderState.CANCELED])],
   // Финальные состояния - нельзя перейти из них
   [OrderState.FILLED, new Set()],
   [OrderState.CANCELED, new Set()],
@@ -87,11 +83,6 @@ export class OrderStateMachine {
     };
 
     this.orders.set(clientOrderId, data);
-    logWithContext(LogLevel.Debug, "Order created in state machine", {
-      clientOrderId,
-      symbol,
-      state: OrderState.NEW,
-    });
 
     return data;
   }
@@ -138,12 +129,24 @@ export class OrderStateMachine {
       });
     }
 
-    logWithContext(LogLevel.Debug, "Order state transitioned", {
-      orderKey,
-      from: currentState,
-      to: newState,
-      reason,
-    });
+    // Only log important state changes: placed (OPEN), filled (FILLED), canceled (CANCELED)
+    if (
+      newState === OrderState.OPEN ||
+      newState === OrderState.FILLED ||
+      newState === OrderState.CANCELED
+    ) {
+      const action =
+        newState === OrderState.OPEN
+          ? "Order placed"
+          : newState === OrderState.FILLED
+            ? "Order filled"
+            : "Order canceled";
+      logWithContext(LogLevel.Info, action, {
+        orderKey,
+        symbol: data.symbol,
+        state: newState,
+      });
+    }
 
     return true;
   }
@@ -161,62 +164,20 @@ export class OrderStateMachine {
     // Также добавить в map по orderId для быстрого поиска
     this.orders.set(orderId, data);
 
-    logWithContext(LogLevel.Debug, "Order ID set in state machine", {
-      clientOrderId,
-      orderId,
-      state: data.state,
-    });
-
     return true;
   }
 
   /**
    * Обновить информацию о частичном исполнении
+   * NOTE: Partial fills are not tracked - this method is kept for compatibility but does nothing
    */
   updatePartialFill(
     orderKey: string,
     filledQty: number,
     filledPrice?: number
   ): boolean {
-    const data = this.orders.get(orderKey);
-    if (!data) {
-      return false;
-    }
-
-    // Don't update if already in final state (FILLED)
-    // This prevents unnecessary updates when WebSocket sends duplicate fill notifications
-    if (data.state === OrderState.FILLED) {
-      logWithContext(
-        LogLevel.Debug,
-        "Order already filled, skipping partial fill update",
-        {
-          orderKey,
-          filledQty,
-          currentFilledQty: data.filledQty,
-        }
-      );
-      return false;
-    }
-
-    data.filledQty = filledQty;
-    if (filledPrice) {
-      data.filledPrice = filledPrice;
-    }
-
-    // Перейти в PARTIAL если еще не там
-    if (data.state === OrderState.OPEN) {
-      this.transition(orderKey, OrderState.PARTIAL, "Partial fill detected");
-    }
-
-    logWithContext(LogLevel.Debug, "Partial fill updated", {
-      orderKey,
-      filledQty,
-      filledPrice,
-      totalQty: data.totalQty,
-      state: data.state,
-    });
-
-    return true;
+    // Partial fills are not tracked - we only care about fully filled orders
+    return false;
   }
 
   /**
@@ -258,7 +219,8 @@ export class OrderStateMachine {
         return OrderState.OPEN;
       case "PARTIALLYFILLED":
       case "PARTIALLY_FILLED":
-        return OrderState.PARTIAL;
+        // Treat partial fills as filled (we don't track partial fills)
+        return OrderState.FILLED;
       case "FILLED":
         return OrderState.FILLED;
       case "CANCELLED":
@@ -288,11 +250,6 @@ export class OrderStateMachine {
     if (data.clientOrderId && data.clientOrderId !== orderKey) {
       this.orders.delete(data.clientOrderId);
     }
-
-    logWithContext(LogLevel.Debug, "Order removed from state machine", {
-      orderKey,
-      finalState: data.state,
-    });
 
     return true;
   }

@@ -12,6 +12,6 @@
  * @returns Truncated price with 2 decimal places
  */
 export function truncatePrice(price: number): number {
-  return Math.floor(price * 100) / 100;
+  return Math.trunc(price * 100) / 100;
 }
 
