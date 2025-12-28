@@ -1,10 +1,4 @@
-/**
- * WebSocket Service for Bybit Real-Time Order Updates
- * Replaces polling with real-time WebSocket subscriptions
- */
-
 import { WebsocketClient, WS_KEY_MAP } from "bybit-api";
-import type { BybitConfig } from "../bybit-rest/bybit.types";
 import type { PlaceOrderParams, OrderResult } from "../../types";
 import { OrderType, TradingMode, OrderStatus } from "../../types";
 import { LogLevel } from "../../services/logger/logger.types";
@@ -35,13 +29,23 @@ export class BybitWebsocketClient {
   private maxReconnectAttempts: number = 5;
   private reconnectDelay: number = 5000; // 5 seconds
   private reconnectTimer: NodeJS.Timeout | null = null;
-  private config: BybitConfig;
+  private config: {
+    apiKey: string;
+    apiSecret: string;
+    demoTrading: boolean;
+    testnet: boolean;
+  };
   private demoTrading: boolean;
   private testnet: boolean;
   // Track pending orders waiting to be filled: orderId -> promise resolver
   private pendingOrderFills: Map<string, OrderFillPromise> = new Map();
 
-  constructor(config: BybitConfig) {
+  constructor(config: {
+    apiKey: string;
+    apiSecret: string;
+    demoTrading: boolean;
+    testnet: boolean;
+  }) {
     this.config = config;
     this.demoTrading = config.demoTrading || false;
     // testnet is separate from demoTrading - WebSocket Trade API supports testnet but not demo trading

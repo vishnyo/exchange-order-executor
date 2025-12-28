@@ -6,12 +6,7 @@ import {
   validateWebhook,
   getErrorMessage,
 } from "./validators/paramsValidations";
-import type {
-  WebhookPayload,
-  SimpleError,
-  MarketOrder,
-  LimitOrder,
-} from "./types";
+import type { WebhookPayload, MarketOrder, LimitOrder } from "./types";
 import { TradingMode } from "./types";
 import { LogLevel } from "./services/logger/logger.types";
 import { setupSwagger } from "./api/swagger";

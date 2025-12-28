@@ -134,21 +134,4 @@ export interface GenericError {
   response?: { data?: unknown };
 }
 
-// Re-export service-specific types for convenience
-export type {
-  BybitConfig,
-  InstrumentInfo,
-  OrderStatusResponse,
-  ServerTimeResponse,
-  SimpleError,
-  SubmitOrderData,
-  HistoricOrderData,
-  ServerTime,
-  CoinBalance,
-  AccountBalance,
-  WalletBalanceResult,
-  VerifyBybitSuccessResponse,
-  VerifyBybitErrorResponse,
-  VerifyBybitResponse,
-} from "./clients/bybit-rest/bybit.types";
 export { LogLevel } from "./services/logger/logger.types";
