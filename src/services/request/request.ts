@@ -1,10 +1,9 @@
 import type { PlaceOrderParams, OrderResult } from "../../types";
 import { LogLevel } from "../logger/logger.types";
 import { logWithContext } from "../logger/logger";
-import { OrderType } from "../../types";
-import { v4 } from "uuid";
 import { BybitRestClient } from "../../clients/bybit-rest/bybitRestClient";
 import { loadEnvironment } from "../../utils/envLoader";
+import { bybitWebsocketClient } from "../../index";
 
 loadEnvironment();
 
@@ -20,7 +19,8 @@ export async function placeOrderRequest(
   console.log("params", params);
 
   try {
-    const result = await bybitRestClient.placeOrder(params);
+    // const result = await bybitRestClient.placeOrder(params);
+    const result = await bybitWebsocketClient.submitOrder(params);
     console.log("result", result);
     return result;
   } catch (error) {

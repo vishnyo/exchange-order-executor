@@ -4,10 +4,25 @@ import { logWithContext } from "../services/logger/logger";
 import { LogLevel, TradingMode } from "../types";
 
 export function loadEnvironment(): void {
-  const envFile =
-    process.env.NODE_ENV === "demo" || process.argv.includes("--demo")
-      ? ".env.demo"
-      : ".env";
+  let envFile = ".env";
+
+  if (
+    process.env.NODE_ENV === "testnet" ||
+    process.argv.includes("--testnet")
+  ) {
+    envFile = ".env.testnet";
+  } else if (
+    process.env.NODE_ENV === "demo" ||
+    process.argv.includes("--demo")
+  ) {
+    envFile = ".env.demo";
+  } else if (
+    process.env.NODE_ENV === "production" ||
+    process.argv.includes("--prod")
+  ) {
+    envFile = ".env.production";
+  }
+
   const envPath = resolve(process.cwd(), envFile);
   const envLoaded = dotenv.config({ path: envPath, override: true });
 

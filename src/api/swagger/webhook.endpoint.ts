@@ -21,31 +21,35 @@
  *               value:
  *                 side: "sell"
  *                 symbol: "ETHUSDT.P"
- *                 quantity: "0.02"
+ *                 quantity: "0.01"
  *                 orderType: "Limit"
  *                 price: "2900"
+ *                 webhookToken: "123"
  *             buyMarket:
  *               summary: Buy order (Market)
  *               value:
  *                 side: "buy"
  *                 symbol: "ETHUSDT.P"
- *                 quantity: "0.02"
+ *                 quantity: "0.01"
  *                 orderType: "Market"
+ *                 webhookToken: "123"
  *             sellLimit:
  *               summary: Sell order (Limit)
  *               value:
  *                 side: "sell"
  *                 symbol: "ETHUSDT.P"
- *                 quantity: "0.02"
+ *                 quantity: "0.01"
  *                 orderType: "Limit"
  *                 price: "2900"
+ *                 webhookToken: "123"
  *             sellMarket:
  *               summary: Sell order (Market)
  *               value:
  *                 side: "sell"
  *                 symbol: "ETHUSDT.P"
- *                 quantity: "0.02"
+ *                 quantity: "0.01"
  *                 orderType: "Market"
+ *                 webhookToken: "123"
  *     responses:
  *       200:
  *         description: Trade executed successfully

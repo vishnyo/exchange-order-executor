@@ -4,7 +4,8 @@ import type { Action } from "../../types";
 export interface BybitConfig {
   apiKey: string;
   apiSecret: string;
-  demoTrading?: boolean;
+  demoTrading?: boolean; // For demo trading environment (not supported by WebSocket Trade API)
+  testnet?: boolean; // For testnet environment (supported by WebSocket Trade API)
 }
 
 export interface BybitResponse<T = unknown> {

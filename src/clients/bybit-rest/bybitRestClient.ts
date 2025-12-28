@@ -205,11 +205,6 @@ export class BybitRestClient {
     }
   }
 
-  /**
-   * Place an order (simple API call, no business logic)
-   * @param params - Order parameters (quantity should already be validated/adjusted)
-   * @returns Order result
-   */
   async placeOrder(params: PlaceOrderParams): Promise<OrderResult> {
     try {
       const submitParams = {

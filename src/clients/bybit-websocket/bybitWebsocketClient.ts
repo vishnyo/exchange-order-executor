@@ -3,12 +3,18 @@
  * Replaces polling with real-time WebSocket subscriptions
  */
 
-import { WebsocketClient } from "bybit-api";
+import { WebsocketClient, WS_KEY_MAP } from "bybit-api";
 import type { BybitConfig } from "../bybit-rest/bybit.types";
+import type { PlaceOrderParams, OrderResult } from "../../types";
+import { OrderType, TradingMode } from "../../types";
 import { LogLevel } from "../../services/logger/logger.types";
 import { logWithContext } from "../../services/logger/logger";
-import { TradingMode } from "../../types";
-import { BYBIT_CATEGORY_LINEAR } from "../../constants";
+import {
+  BYBIT_CATEGORY_LINEAR,
+  BYBIT_SUCCESS_CODE,
+  DEFAULT_ERROR_MESSAGE,
+} from "../../constants";
+import type { OrderParamsV5, OrderResultV5 } from "bybit-api";
 
 export class BybitWebsocketClient {
   private wsClient: WebsocketClient | null = null;
@@ -20,10 +26,13 @@ export class BybitWebsocketClient {
   private reconnectTimer: NodeJS.Timeout | null = null;
   private config: BybitConfig;
   private demoTrading: boolean;
+  private testnet: boolean;
 
   constructor(config: BybitConfig) {
     this.config = config;
     this.demoTrading = config.demoTrading || false;
+    // testnet is separate from demoTrading - WebSocket Trade API supports testnet but not demo trading
+    this.testnet = config.testnet || false;
   }
 
   /**
@@ -49,7 +58,10 @@ export class BybitWebsocketClient {
       this.wsClient = new WebsocketClient({
         key: this.config.apiKey,
         secret: this.config.apiSecret,
-        demoTrading: this.demoTrading, // Use demoTrading to match REST API
+        // WebSocket Trade API supports testnet but NOT demo trading
+        // Use testnet flag for WebSocket (testnet endpoints work)
+        testnet: this.testnet,
+        // Don't use demoTrading for WebSocket as it's not supported by Trade API
       });
 
       // Set up event handlers BEFORE connecting
@@ -93,12 +105,21 @@ export class BybitWebsocketClient {
         this.wsClient.subscribeV5("order", BYBIT_CATEGORY_LINEAR, true) // true = isPrivateTopic
       );
 
+      // Ensure WebSocket API connection is ready for order submission
+      // This connects to v5PrivateTrade which is used for WS API requests (different from v5Private for subscriptions)
+      await this.wsClient.connectWSAPI();
+
       this.isConnected = true;
       this.isConnecting = false;
       this.reconnectAttempts = 0;
 
       logWithContext(LogLevel.Info, "WebSocket connected successfully", {
-        mode: this.demoTrading ? TradingMode.Demo : TradingMode.Production,
+        mode: this.testnet
+          ? "TESTNET"
+          : this.demoTrading
+            ? TradingMode.Demo
+            : TradingMode.Production,
+        testnet: this.testnet,
         channel: "order",
         category: BYBIT_CATEGORY_LINEAR,
       });
@@ -328,5 +349,139 @@ export class BybitWebsocketClient {
       connecting: this.isConnecting,
       reconnectAttempts: this.reconnectAttempts,
     };
+  }
+
+  /**
+   * Submit an order via WebSocket API
+   *
+   * Uses Bybit WebSocket Trade API: https://bybit-exchange.github.io/docs/v5/websocket/trade/guideline
+   *
+   * IMPORTANT: WebSocket Trade API does NOT support demo trading per Bybit documentation.
+   * This method will reject requests in demo mode - use REST API instead.
+   *
+   * The SDK automatically handles:
+   * - reqId generation (optional per API docs, but required by SDK for promise matching)
+   * - Authentication headers (X-BAPI-TIMESTAMP, X-BAPI-RECV-WINDOW, signature)
+   * - Request/response matching via reqId
+   *
+   * @param params - Order parameters (same format as REST API)
+   * @returns Order result with orderId
+   */
+  async submitOrder(params: PlaceOrderParams): Promise<OrderResult> {
+    // WebSocket Trade API does NOT support demo trading per Bybit documentation
+    // https://bybit-exchange.github.io/docs/v5/websocket/trade/guideline
+    // However, it DOES support testnet (wss://stream-testnet.bybit.com/v5/trade)
+    if (this.demoTrading && !this.testnet) {
+      logWithContext(
+        LogLevel.Warn,
+        "WebSocket Trade API does not support demo trading - use REST API or testnet instead",
+        {
+          symbol: params.symbol,
+          note: "WebSocket Trade API supports production and testnet, but NOT demo trading. Use BybitRestClient.placeOrder() for demo trading, or set testnet: true for WebSocket.",
+        }
+      );
+      return {
+        success: false,
+        error:
+          "WebSocket Trade API does not support demo trading. Use REST API for demo trading, or configure testnet for WebSocket.",
+      };
+    }
+
+    if (!this.wsClient) {
+      return {
+        success: false,
+        error: "WebSocket client not initialized",
+      };
+    }
+
+    try {
+      // Ensure WebSocket API connection is ready
+      // This connects to wss://stream.bybit.com/v5/trade (or testnet equivalent)
+      await this.wsClient.connectWSAPI();
+
+      // Convert to OrderParamsV5 format - matches REST API create order parameters
+      // Per API docs: "args array, support one item only for now.
+      // order.create: refer to create order request parameters"
+      // Build base params
+      const wsOrderParams: OrderParamsV5 = {
+        category: BYBIT_CATEGORY_LINEAR,
+        symbol: params.symbol,
+        side: params.side,
+        orderType: params.orderType as OrderParamsV5["orderType"], // Cast enum to literal type
+        qty: params.quantity,
+      };
+
+      // For Limit orders: price and timeInForce are required
+      if (params.orderType === OrderType.Limit) {
+        wsOrderParams.price = params.price;
+        wsOrderParams.timeInForce = "GTC"; // Default to Good Till Cancel
+      } else if (params.price) {
+        // For Market orders, price is optional
+        wsOrderParams.price = params.price;
+      }
+
+      // Optional fields
+      if (params.takeProfit) {
+        wsOrderParams.takeProfit = params.takeProfit;
+      }
+      if (params.stopLoss) {
+        wsOrderParams.stopLoss = params.stopLoss;
+      }
+
+      // Submit order via WebSocket API
+      // SDK automatically generates reqId internally (required for promise matching)
+      // Per API docs: reqId is optional, but SDK needs it to match requests with responses
+      const response = await this.wsClient.sendWSAPIRequest(
+        WS_KEY_MAP.v5PrivateTrade,
+        "order.create",
+        wsOrderParams
+      );
+
+      console.log("response", response);
+
+      // Handle response - WS API response format uses 'data' instead of 'result'
+      // Per API docs: retCode 0 = success, data contains OrderResultV5
+      if (response.retCode === BYBIT_SUCCESS_CODE || response.retCode === 0) {
+        const orderResult = response.data as OrderResultV5;
+        logWithContext(LogLevel.Info, "Order submitted via WebSocket", {
+          orderId: orderResult.orderId,
+          symbol: params.symbol,
+          side: params.side,
+          orderType: params.orderType,
+        });
+
+        return {
+          success: true,
+          orderId: orderResult.orderId,
+          filled: false, // WebSocket submission doesn't determine filled status
+          data: orderResult,
+        };
+      } else {
+        const errorMsg = response.retMsg || DEFAULT_ERROR_MESSAGE;
+        logWithContext(LogLevel.Error, "WebSocket order submission failed", {
+          retCode: response.retCode,
+          retMsg: errorMsg,
+          symbol: params.symbol,
+        });
+
+        return {
+          success: false,
+          error: errorMsg,
+          data: response,
+        };
+      }
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      logWithContext(LogLevel.Error, "Error submitting order via WebSocket", {
+        error: errorMessage,
+        symbol: params.symbol,
+      });
+
+      return {
+        success: false,
+        error: errorMessage,
+      };
+    }
   }
 }

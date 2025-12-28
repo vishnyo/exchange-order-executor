@@ -48,26 +48,28 @@ const webhookRateLimiter = rateLimit({
 setupSwagger(app);
 
 const isDemoTrading = process.env.BYBIT_DEMO_TRADING === "true";
+const isTestnet = process.env.BYBIT_TESTNET === "true";
 
 const apiKey = process.env.BYBIT_API_KEY || "";
 const apiSecret = process.env.BYBIT_API_SECRET || "";
 
 const PORT = parseInt(process.env.PORT || String(DEFAULT_PORT), 10);
 
-const wsService = new BybitWebsocketClient({
+export const bybitWebsocketClient = new BybitWebsocketClient({
   apiKey,
   apiSecret,
   demoTrading: isDemoTrading,
+  testnet: isTestnet, // WebSocket Trade API supports testnet
 });
 
 setupNodeProcessHandlers({
   onShutdown: async () => {
-    await wsService.disconnect();
+    await bybitWebsocketClient.disconnect();
   },
 });
 
 // Connect WebSocket (non-blocking)
-wsService.connect().catch((error: unknown) => {
+bybitWebsocketClient.connect().catch((error: unknown) => {
   logWithContext(
     LogLevel.Warn,
     "WebSocket connection failed, will use REST API polling",
