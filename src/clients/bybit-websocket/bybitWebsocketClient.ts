@@ -6,7 +6,7 @@
 import { WebsocketClient, WS_KEY_MAP } from "bybit-api";
 import type { BybitConfig } from "../bybit-rest/bybit.types";
 import type { PlaceOrderParams, OrderResult } from "../../types";
-import { OrderType, TradingMode } from "../../types";
+import { OrderType, TradingMode, OrderStatus } from "../../types";
 import { LogLevel } from "../../services/logger/logger.types";
 import { logWithContext } from "../../services/logger/logger";
 import {
@@ -15,6 +15,17 @@ import {
   DEFAULT_ERROR_MESSAGE,
 } from "../../constants";
 import type { OrderParamsV5, OrderResultV5 } from "bybit-api";
+
+interface OrderFillPromise {
+  resolve: (result: {
+    filled: boolean;
+    orderStatus: string;
+    filledPrice?: number;
+    data?: unknown;
+  }) => void;
+  reject: (error: Error) => void;
+  timeout: NodeJS.Timeout;
+}
 
 export class BybitWebsocketClient {
   private wsClient: WebsocketClient | null = null;
@@ -27,6 +38,8 @@ export class BybitWebsocketClient {
   private config: BybitConfig;
   private demoTrading: boolean;
   private testnet: boolean;
+  // Track pending orders waiting to be filled: orderId -> promise resolver
+  private pendingOrderFills: Map<string, OrderFillPromise> = new Map();
 
   constructor(config: BybitConfig) {
     this.config = config;
@@ -236,6 +249,7 @@ export class BybitWebsocketClient {
 
   /**
    * Handle order update events from WebSocket
+   * Processes order status updates and resolves pending fill promises
    */
   private handleOrderUpdate(response: {
     wsKey: string;
@@ -263,6 +277,74 @@ export class BybitWebsocketClient {
         leavesQty?: string;
       }>;
     };
+
+    // Only process order topic updates (ignore other topics like position, execution, etc.)
+    if (orderData.topic !== "order") {
+      return;
+    }
+
+    // Process order updates
+    if (orderData.data && Array.isArray(orderData.data)) {
+      for (const order of orderData.data) {
+        if (!order.orderId && !order.orderLinkId) {
+          continue;
+        }
+
+        // Check for pending fills by orderId or orderLinkId
+        const orderId = order.orderId || order.orderLinkId;
+        if (!orderId) continue;
+
+        const pendingFill = this.pendingOrderFills.get(orderId);
+        if (!pendingFill) {
+          continue; // No one is waiting for this order
+        }
+
+        const orderStatus = order.orderStatus || "";
+        const isFilled =
+          orderStatus === "Filled" ||
+          orderStatus === "PartiallyFilled" ||
+          orderStatus === OrderStatus.Filled ||
+          orderStatus === OrderStatus.PartiallyFilled;
+
+        const isCancelled =
+          orderStatus === "Cancelled" || orderStatus === OrderStatus.Cancelled;
+        const isRejected =
+          orderStatus === "Rejected" || orderStatus === OrderStatus.Rejected;
+
+        // Extract filled price if available
+        let filledPrice: number | undefined;
+        if (order.avgPrice) {
+          filledPrice = parseFloat(order.avgPrice);
+        } else if (order.cumExecValue && order.cumExecQty) {
+          const execValue = parseFloat(order.cumExecValue);
+          const execQty = parseFloat(order.cumExecQty);
+          if (execQty > 0) {
+            filledPrice = execValue / execQty;
+          }
+        }
+
+        // Resolve the promise if order is filled, cancelled, or rejected
+        if (isFilled || isCancelled || isRejected) {
+          clearTimeout(pendingFill.timeout);
+          this.pendingOrderFills.delete(orderId);
+
+          pendingFill.resolve({
+            filled: isFilled,
+            orderStatus: orderStatus,
+            filledPrice:
+              filledPrice && filledPrice > 0 ? filledPrice : undefined,
+            data: order,
+          });
+
+          logWithContext(LogLevel.Info, "Order status update via WebSocket", {
+            orderId,
+            orderStatus,
+            filled: isFilled,
+            filledPrice,
+          });
+        }
+      }
+    }
   }
 
   /**
@@ -427,17 +509,11 @@ export class BybitWebsocketClient {
       if (params.stopLoss) {
         wsOrderParams.stopLoss = params.stopLoss;
       }
-
-      // Submit order via WebSocket API
-      // SDK automatically generates reqId internally (required for promise matching)
-      // Per API docs: reqId is optional, but SDK needs it to match requests with responses
       const response = await this.wsClient.sendWSAPIRequest(
         WS_KEY_MAP.v5PrivateTrade,
         "order.create",
         wsOrderParams
       );
-
-      console.log("response", response);
 
       // Handle response - WS API response format uses 'data' instead of 'result'
       // Per API docs: retCode 0 = success, data contains OrderResultV5
@@ -483,5 +559,51 @@ export class BybitWebsocketClient {
         error: errorMessage,
       };
     }
+  }
+
+  async waitForOrderFill(
+    orderId: string,
+    options: {
+      timeoutMs?: number;
+      symbol?: string; // Optional symbol for logging
+    } = {}
+  ): Promise<{
+    filled: boolean;
+    orderStatus: string;
+    filledPrice?: number;
+    data?: unknown;
+  }> {
+    const { timeoutMs = 60000 } = options; // Default 60 seconds
+
+    return new Promise((resolve, reject) => {
+      // Check if already waiting for this order
+      if (this.pendingOrderFills.has(orderId)) {
+        reject(new Error(`Already waiting for order ${orderId}`));
+        return;
+      }
+
+      // Set up timeout
+      const timeout = setTimeout(() => {
+        this.pendingOrderFills.delete(orderId);
+        reject(
+          new Error(
+            `Timeout waiting for order ${orderId} to fill (${timeoutMs}ms)`
+          )
+        );
+      }, timeoutMs);
+
+      // Store the promise resolver
+      this.pendingOrderFills.set(orderId, {
+        resolve,
+        reject,
+        timeout,
+      });
+
+      logWithContext(LogLevel.Debug, "Waiting for order fill via WebSocket", {
+        orderId,
+        symbol: options.symbol,
+        timeoutMs,
+      });
+    });
   }
 }
