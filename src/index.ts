@@ -21,7 +21,7 @@ import {
   DEFAULT_PORT,
 } from "./constants";
 import { processWebhookRequest } from "./api/webhook/webhookProcessor";
-import { v4 as uuidv4 } from "uuid";
+import { v4 } from "uuid";
 
 loadEnvironment();
 
@@ -105,8 +105,8 @@ app.post(
       const { symbol, side } = req.body as WebhookPayload<
         MarketOrder | LimitOrder
       >;
-      const id = uuidv4();
-      await processWebhookRequest(id, req.body);
+      const queueId = v4();
+      await processWebhookRequest(queueId, req.body);
 
       return res.status(202).json({
         status: "success",

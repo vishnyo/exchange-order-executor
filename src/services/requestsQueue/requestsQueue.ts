@@ -6,37 +6,82 @@ type RequestQueueItem = {
   status: RequestQueueStatus;
 };
 
-const requestsQueue = new Map<string, RequestQueueItem>();
+const requestsQueue = new Map<string, RequestQueueItem[]>();
 
 export enum RequestQueueStatus {
-  Pending = "pending",
-  PlacingOrder = "placing order",
-  OrderPlaced = "order placed",
-  OrderFilled = "order filled",
+  Processing = "processing",
+  Retrying = "retrying",
+  Completed = "completed",
   Failed = "failed",
 }
 
-export function addRequestToQueue(id: string, request: PlaceOrderParams) {
-  requestsQueue.set(id, { request, status: RequestQueueStatus.Pending });
+/**
+ [requestId] -> [RequestQueueItem, RequestQueueItem, ...]
+ [requestId] -> [RequestQueueItem, RequestQueueItem, ...]
+ [requestId] -> [RequestQueueItem, RequestQueueItem, ...]
+ */
+
+export function addRequestToQueue(queueId: string, request: PlaceOrderParams) {
+  if (requestsQueue.has(queueId)) {
+    const currentQueue = requestsQueue.get(queueId);
+    if (currentQueue) {
+      currentQueue.push({ request, status: RequestQueueStatus.Processing });
+    }
+  } else {
+    requestsQueue.set(queueId, [
+      { request, status: RequestQueueStatus.Processing },
+    ]);
+  }
 }
 
-export function updateRequestInQueue(id: string, status: RequestQueueStatus) {
-  const request = requestsQueue.get(id);
+export function updateQueueItemStatus(
+  queueId: string,
+  {
+    requestId,
+    status,
+  }: {
+    requestId: string;
+    status: RequestQueueStatus;
+  }
+) {
+  const queue = requestsQueue.get(queueId);
+  if (!queue) {
+    logWithContext(
+      LogLevel.Error,
+      `Updating queue item status with queue id ${queueId} not found`
+    );
+    return;
+  }
+  const request = queue.find((item) => item.request.id === requestId);
   if (!request) {
     logWithContext(
       LogLevel.Error,
-      `Failed to update request in queue: Request with id ${id} not found`
+      `Updating queue item status with request id ${requestId} not found`
+    );
+    return;
+  }
+  request.status = status;
+}
+
+export function getQueueByQueueId(queueId: string) {
+  if (!requestsQueue.has(queueId)) {
+    logWithContext(
+      LogLevel.Error,
+      `Getting queue with id ${queueId} not found`
     );
     return;
   }
 
-  requestsQueue.set(id, { ...request, status });
+  return requestsQueue.get(queueId);
 }
 
-export function getRequestFromQueue(id: string) {
-  return requestsQueue.get(id);
-}
-
-export function removeRequestFromQueue(id: string) {
-  requestsQueue.delete(id);
+export function removeQueueByQueueId(queueId: string) {
+  if (!requestsQueue.has(queueId)) {
+    logWithContext(
+      LogLevel.Error,
+      `Removing queue with id ${queueId} not found`
+    );
+    return;
+  }
+  requestsQueue.delete(queueId);
 }

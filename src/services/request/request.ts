@@ -13,14 +13,12 @@ export async function placeOrderRequest(
 
     return result;
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
     logWithContext(LogLevel.Error, "Error placing order", {
-      error: errorMessage,
+      params,
+      error,
     });
 
-    return {
-      success: false,
-    };
+    throw error;
   }
 }
 

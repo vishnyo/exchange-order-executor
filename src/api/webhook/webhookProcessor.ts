@@ -1,4 +1,4 @@
-import { OrderSideV5 } from "bybit-api";
+import { OrderSideV5, OrderStatusV5 } from "bybit-api";
 import { logWithContext } from "../../services/logger/logger";
 import {
   cancelOrderRequest,
@@ -7,7 +7,6 @@ import {
 import {
   WebhookPayload,
   LogLevel,
-  OrderType,
   MarketOrder,
   LimitOrder,
   PlaceOrderParams,
@@ -16,10 +15,10 @@ import { truncateString } from "../../utils/utils";
 import { bybitWebsocketClient } from "../..";
 import {
   addRequestToQueue,
-  removeRequestFromQueue,
   RequestQueueStatus,
-  updateRequestInQueue,
+  updateQueueItemStatus,
 } from "../../services/requestsQueue/requestsQueue";
+import { v4 as uuidv4 } from "uuid";
 
 function convertSideToOrderSideV5(side: string): OrderSideV5 {
   return side.toLowerCase() === "buy" ? "Buy" : "Sell";
@@ -31,6 +30,7 @@ function prepareDataForRequest(
   const { symbol, quantity, side, ...rest } = data;
   const symbolWithoutSuffix = symbol.replace(".P", "");
   return {
+    requestId: uuidv4(),
     symbol: symbolWithoutSuffix,
     quantity: truncateString(quantity, 2),
     side: convertSideToOrderSideV5(side),
@@ -39,13 +39,22 @@ function prepareDataForRequest(
 }
 
 export async function processWebhookRequest(
-  id: string,
+  queueId: string,
   data: WebhookPayload<MarketOrder | LimitOrder>
 ) {
-  const { orderType, symbol, side, quantity, price, stopLoss, takeProfit } =
-    prepareDataForRequest(data);
+  const {
+    orderType,
+    symbol,
+    side,
+    quantity,
+    price,
+    stopLoss,
+    takeProfit,
+    requestId,
+  } = prepareDataForRequest(data);
 
-  addRequestToQueue(id, {
+  const orderParams: PlaceOrderParams = {
+    requestId,
     symbol,
     side,
     orderType,
@@ -53,55 +62,65 @@ export async function processWebhookRequest(
     price,
     stopLoss,
     takeProfit,
-  });
+  };
+
+  addRequestToQueue(queueId, orderParams);
 
   try {
-    if (orderType === OrderType.Limit) {
-      placeOrderRequest({
-        symbol,
-        side,
-        orderType,
-        quantity,
-        price,
-        stopLoss,
-        takeProfit,
+    placeOrderRequest(orderParams)
+      .then((placeOrderResult) => {
+        if (placeOrderResult.success && placeOrderResult.data?.orderId) {
+          bybitWebsocketClient
+            .waitForOrderFill(placeOrderResult.data.orderId)
+            .then((orderFillResult) => {
+              if (orderFillResult.orderStatus === "Filled") {
+                updateQueueItemStatus(queueId, {
+                  requestId,
+                  status: RequestQueueStatus.Completed,
+                });
+              } else if (
+                orderFillResult.orderStatus ===
+                "Timeout of waiting for order to fill"
+              ) {
+                return cancelOrderRequest(
+                  placeOrderResult.data.orderId!,
+                  symbol
+                ).then(() => {
+                  return bybitWebsocketClient
+                    .getCurrentPrice(symbol)
+                    .then((newPrice) => {
+                      return processWebhookRequest(queueId, {
+                        ...orderParams,
+                        price: newPrice,
+                      });
+                    });
+                });
+              } else {
+                updateQueueItemStatus(queueId, {
+                  requestId,
+                  status: RequestQueueStatus.Failed,
+                });
+                throw new Error("Order retry failed");
+              }
+            });
+        }
       })
-        .then((result) => {
-          if (result.success && result.data?.orderId) {
-            return bybitWebsocketClient
-              .waitForOrderFill(result.data.orderId, {
-                timeoutMs: 1000,
-              })
-              .then((fillResult) => {
-                if (fillResult.orderStatus === "Filled") {
-                  updateRequestInQueue(id, RequestQueueStatus.OrderFilled);
-                  removeRequestFromQueue(id);
-                } else if (
-                  fillResult.orderStatus ===
-                  "Timeout of waiting for order to fill"
-                ) {
-                  return cancelOrderRequest(
-                    result!.data!.orderId!,
-                    symbol
-                  ).then(() => {
-                    console.log("new Data", result);
-                    return processWebhookRequest(id, data);
-                  });
-                }
-              });
-          }
-        })
-        .catch((error) => {
-          logWithContext(LogLevel.Error, "Error placing order", {
-            error,
-          });
-          updateRequestInQueue(id, RequestQueueStatus.Failed);
-          throw error;
+      .catch(() => {
+        updateQueueItemStatus(queueId, {
+          requestId,
+          status: RequestQueueStatus.Failed,
         });
-    }
+      });
   } catch (error) {
-    logWithContext(LogLevel.Error, "Error processing webhook request", {
-      error: error instanceof Error ? error.message : String(error),
+    updateQueueItemStatus(queueId, {
+      requestId,
+      status: RequestQueueStatus.Failed,
     });
+    logWithContext(LogLevel.Error, "Order placement failed", {
+      requestId,
+      symbol,
+      error,
+    });
+    throw error;
   }
 }

@@ -1,4 +1,4 @@
-import { WebsocketClient, WS_KEY_MAP } from "bybit-api";
+import { WebsocketClient, WS_KEY_MAP, RestClientV5 } from "bybit-api";
 import type { PlaceOrderParams, OrderResult } from "../../types";
 import { OrderType, TradingMode, OrderStatus } from "../../types";
 import { LogLevel } from "../../services/logger/logger.types";
@@ -39,6 +39,8 @@ export class BybitWebsocketClient {
   private testnet: boolean;
   // Track pending orders waiting to be filled: orderId -> promise resolver
   private pendingOrderFills: Map<string, OrderFillPromise> = new Map();
+  // REST client for market data (public endpoints don't require auth, but we keep it consistent)
+  private restClient: RestClientV5;
 
   constructor(config: {
     apiKey: string;
@@ -50,6 +52,15 @@ export class BybitWebsocketClient {
     this.demoTrading = config.demoTrading || false;
     // testnet is separate from demoTrading - WebSocket Trade API supports testnet but not demo trading
     this.testnet = config.testnet || false;
+
+    // Initialize REST client for market data endpoints
+    // Note: Market data endpoints are public and don't require authentication,
+    // but we initialize with credentials for consistency
+    this.restClient = new RestClientV5({
+      key: config.apiKey || "",
+      secret: config.apiSecret || "",
+      testnet: this.testnet,
+    });
   }
 
   /**
@@ -601,7 +612,7 @@ export class BybitWebsocketClient {
     filledPrice?: number;
     data?: unknown;
   }> {
-    const { timeoutMs = 60000 } = options; // Default 60 seconds
+    const { timeoutMs = 5000 } = options; // Default 5 seconds
 
     return new Promise((resolve, reject) => {
       // Check if already waiting for this order
@@ -632,5 +643,145 @@ export class BybitWebsocketClient {
         timeoutMs,
       });
     });
+  }
+
+  /**
+   * Get current price for a symbol
+   * Uses Bybit REST API market endpoint: GET /v5/market/tickers
+   *
+   * @param symbol - Trading pair symbol (e.g., "BTCUSDT", "ETHUSDT")
+   * @returns Promise resolving to current price, or null if error
+   *
+   * @example
+   * const price = await wsClient.getCurrentPrice("BTCUSDT");
+   * if (price) {
+   *   console.log(`Current BTCUSDT price: ${price}`);
+   * }
+   */
+  async getCurrentPrice(symbol: string): Promise<string | null> {
+    try {
+      const response = await this.restClient.getTickers({
+        category: BYBIT_CATEGORY_LINEAR,
+        symbol: symbol,
+      });
+
+      if (response.retCode === BYBIT_SUCCESS_CODE && response.result?.list) {
+        const ticker = response.result.list[0];
+        if (ticker) {
+          const tickerData = ticker as {
+            lastPrice?: string;
+            bid1Price?: string;
+            ask1Price?: string;
+          };
+
+          if (tickerData.lastPrice) {
+            logWithContext(LogLevel.Debug, "Current price retrieved");
+
+            return tickerData.lastPrice;
+          }
+        }
+      }
+
+      logWithContext(LogLevel.Warn, "Failed to get current price", {
+        symbol,
+        retCode: response.retCode,
+        retMsg: response.retMsg,
+      });
+
+      return null;
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+
+      logWithContext(LogLevel.Error, "Error getting current price", {
+        symbol,
+        error: errorMessage,
+      });
+
+      return null;
+    }
+  }
+
+  /**
+   * Get ticker data for a symbol (includes current price, bid, ask, 24h stats, etc.)
+   * Uses Bybit REST API market endpoint: GET /v5/market/tickers
+   *
+   * @param symbol - Trading pair symbol (e.g., "BTCUSDT", "ETHUSDT")
+   * @returns Promise resolving to ticker data, or null if error
+   *
+   * @example
+   * const ticker = await wsClient.getTicker("BTCUSDT");
+   * if (ticker) {
+   *   console.log(`Last Price: ${ticker.lastPrice}`);
+   *   console.log(`Bid: ${ticker.bid1Price}, Ask: ${ticker.ask1Price}`);
+   *   console.log(`24h High: ${ticker.highPrice24h}, Low: ${ticker.lowPrice24h}`);
+   * }
+   */
+  async getTicker(symbol: string): Promise<{
+    symbol: string;
+    lastPrice: string;
+    bid1Price: string;
+    ask1Price: string;
+    highPrice24h: string;
+    lowPrice24h: string;
+    volume24h: string;
+    turnover24h: string;
+  } | null> {
+    try {
+      const response = await this.restClient.getTickers({
+        category: BYBIT_CATEGORY_LINEAR,
+        symbol: symbol,
+      });
+
+      if (response.retCode === BYBIT_SUCCESS_CODE && response.result?.list) {
+        const ticker = response.result.list[0];
+        if (ticker) {
+          logWithContext(LogLevel.Debug, "Ticker data retrieved", {
+            symbol,
+            lastPrice: (ticker as { lastPrice?: string }).lastPrice,
+          });
+
+          const tickerData = ticker as {
+            symbol?: string;
+            lastPrice?: string;
+            bid1Price?: string;
+            ask1Price?: string;
+            highPrice24h?: string;
+            lowPrice24h?: string;
+            volume24h?: string;
+            turnover24h?: string;
+          };
+
+          return {
+            symbol: tickerData.symbol || symbol,
+            lastPrice: tickerData.lastPrice || "0",
+            bid1Price: tickerData.bid1Price || "0",
+            ask1Price: tickerData.ask1Price || "0",
+            highPrice24h: tickerData.highPrice24h || "0",
+            lowPrice24h: tickerData.lowPrice24h || "0",
+            volume24h: tickerData.volume24h || "0",
+            turnover24h: tickerData.turnover24h || "0",
+          };
+        }
+      }
+
+      logWithContext(LogLevel.Warn, "Failed to get ticker data", {
+        symbol,
+        retCode: response.retCode,
+        retMsg: response.retMsg,
+      });
+
+      return null;
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+
+      logWithContext(LogLevel.Error, "Error getting ticker data", {
+        symbol,
+        error: errorMessage,
+      });
+
+      return null;
+    }
   }
 }
