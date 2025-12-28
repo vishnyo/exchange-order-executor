@@ -1,7 +1,7 @@
 import dotenv from "dotenv";
 import { resolve } from "path";
-import { logWithContext } from "../infrastructure/logger/logger";
-import { LogLevel, TradingMode } from "../core/types";
+import { logWithContext } from "../services/logger/logger";
+import { LogLevel, TradingMode } from "../types";
 
 export function loadEnvironment(): void {
   const envFile =

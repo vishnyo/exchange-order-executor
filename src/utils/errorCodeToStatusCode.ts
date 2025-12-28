@@ -1,4 +1,4 @@
-import { WebhookValidationError } from "../api/webhook/webhook.validator";
+import { WebhookValidationError } from "../validators/paramsValidations";
 
 /**
  * Maps webhook validation error to HTTP status code
@@ -13,4 +13,3 @@ export function errorCodeToStatusCode(
   }
   return 400;
 }
-

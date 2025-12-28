@@ -1,5 +1,5 @@
 import swaggerJsdoc from "swagger-jsdoc";
-import { TradingMode } from "../../core/types";
+import { TradingMode } from "../../types";
 
 // Function to get swagger definition with current environment
 export function getSwaggerDefinition() {

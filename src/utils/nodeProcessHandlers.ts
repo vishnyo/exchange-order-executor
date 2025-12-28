@@ -1,5 +1,5 @@
-import { logWithContext } from "../infrastructure/logger/logger";
-import { LogLevel } from "../infrastructure/logger/logger.types";
+import { logWithContext } from "../services/logger/logger";
+import { LogLevel } from "../services/logger/logger.types";
 
 export interface NodeProcessHandlersConfig {
   onShutdown?: () => Promise<void> | void;

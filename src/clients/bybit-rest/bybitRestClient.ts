@@ -13,22 +13,21 @@ import type {
   SubmitOrderData,
   InstrumentData,
   TickerData,
-  SimpleError,
   InstrumentInfo,
 } from "./bybit.types";
-import type { PlaceOrderParams, OrderResult } from "../../core/types";
-import { OrderType, Action, TradingMode, OrderStatus } from "../../core/types";
-import { LogLevel } from "../../infrastructure/logger/logger.types";
+import type { PlaceOrderParams, OrderResult } from "../../types";
+import { OrderType, TradingMode, OrderStatus } from "../../types";
+import { LogLevel } from "../../services/logger/logger.types";
 import {
   BYBIT_CATEGORY_LINEAR,
   BYBIT_ACCOUNT_TYPE_UNIFIED,
   DEFAULT_ERROR_MESSAGE,
   POSITION_CLOSE_ERROR,
   BYBIT_SUCCESS_CODE,
-} from "../../core/constants";
-import { logger, logWithContext } from "../../infrastructure/logger/logger";
+} from "../../constants";
+import { logger, logWithContext } from "../../services/logger/logger";
 
-export class BybitClient {
+export class BybitRestClient {
   private client: RestClientV5;
   private demoTrading: boolean;
   private instrumentCache: Map<string, InstrumentInfo> = new Map();
@@ -213,39 +212,24 @@ export class BybitClient {
    */
   async placeOrder(params: PlaceOrderParams): Promise<OrderResult> {
     try {
-      const submitParams: {
-        category: typeof BYBIT_CATEGORY_LINEAR;
-        symbol: string;
-        side: string;
-        orderType: string;
-        qty: string;
-        price?: string;
-        stopLoss?: string;
-        takeProfit?: string;
-        orderLinkId?: string;
-      } = {
+      const submitParams = {
         category: BYBIT_CATEGORY_LINEAR,
         symbol: params.symbol,
-        side: params.action,
+        side: params.side,
         orderType: params.orderType,
-        qty: String(params.quantity),
+        qty: params.quantity,
         price: params.price ? String(params.price) : undefined,
         stopLoss: params.stopLoss ? String(params.stopLoss) : undefined,
         takeProfit: params.takeProfit ? String(params.takeProfit) : undefined,
       };
 
-      // Add clientOrderId (orderLinkId in Bybit API) for idempotency
-      if (params.clientOrderId) {
-        submitParams.orderLinkId = params.clientOrderId;
-      }
-
-      const result = await this.client.submitOrder(submitParams as any);
+      const result = await this.client.submitOrder(submitParams);
 
       if (result.retCode === BYBIT_SUCCESS_CODE) {
-        const orderData = result.result as SubmitOrderData;
+        const submitOrderResult = result.result as SubmitOrderData;
         return {
           success: true,
-          orderId: orderData.orderId,
+          orderId: submitOrderResult.orderId,
           filled: false, // Client doesn't determine filled status
           data: result.result,
         };
@@ -261,67 +245,6 @@ export class BybitClient {
       return {
         success: false,
         error: err.retMsg || err.message || DEFAULT_ERROR_MESSAGE,
-        data: error,
-      };
-    }
-  }
-
-  async closePosition(symbol: string): Promise<OrderResult> {
-    try {
-      // First, get current position
-      const positions = await this.getPositions(symbol);
-      const positionsResult = positions as PositionsResponse;
-
-      if (positionsResult.retCode !== BYBIT_SUCCESS_CODE) {
-        return {
-          success: false,
-          error: `Failed to get positions: ${
-            positionsResult.retMsg || DEFAULT_ERROR_MESSAGE
-          }`,
-        };
-      }
-
-      const positionList = positionsResult.result?.list || [];
-
-      if (!positionList || positionList.length === 0) {
-        return {
-          success: false,
-          error: `No open position found for ${symbol}`,
-        };
-      }
-
-      const position = positionList[0];
-      const side = position.side;
-      const size = parseFloat(position.size || "0");
-
-      if (size === 0) {
-        return {
-          success: false,
-          error: `Position size is 0 for ${symbol}`,
-        };
-      }
-
-      // Close position by placing opposite order
-      const closeAction: Action =
-        side === Action.Buy ? Action.Sell : Action.Buy;
-
-      logWithContext(LogLevel.Info, "Closing position", {
-        symbol,
-        closeAction,
-        size,
-      });
-
-      return await this.placeOrder({
-        symbol,
-        action: closeAction,
-        orderType: OrderType.Market,
-        quantity: size,
-      });
-    } catch (error) {
-      const err = error as SimpleError;
-      return {
-        success: false,
-        error: err.message || POSITION_CLOSE_ERROR,
         data: error,
       };
     }

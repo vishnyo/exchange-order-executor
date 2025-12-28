@@ -5,13 +5,12 @@
 
 import { WebsocketClient } from "bybit-api";
 import type { BybitConfig } from "../bybit-rest/bybit.types";
-import { LogLevel } from "../../infrastructure/logger/logger.types";
-import { logWithContext } from "../../infrastructure/logger/logger";
-import { TradingMode } from "../../core/types";
-import { BYBIT_CATEGORY_LINEAR } from "../../core/constants";
-import { orderEventBus } from "../../services/order/order-events";
+import { LogLevel } from "../../services/logger/logger.types";
+import { logWithContext } from "../../services/logger/logger";
+import { TradingMode } from "../../types";
+import { BYBIT_CATEGORY_LINEAR } from "../../constants";
 
-export class WebSocketService {
+export class BybitWebsocketClient {
   private wsClient: WebsocketClient | null = null;
   private isConnected: boolean = false;
   private isConnecting: boolean = false;
@@ -243,38 +242,6 @@ export class WebSocketService {
         leavesQty?: string;
       }>;
     };
-
-    // Must be order topic
-    if (orderData.topic !== "order") {
-      return;
-    }
-
-    if (!orderData.data || !Array.isArray(orderData.data)) {
-      return;
-    }
-
-    // Process each order update
-    for (const order of orderData.data) {
-      if (!order.orderId || !order.symbol) {
-        continue;
-      }
-
-      const orderId = order.orderId;
-      const symbol = order.symbol;
-      const status = order.orderStatus || "";
-      const filledQty = order.cumExecQty || "0";
-      const avgPrice = order.avgPrice;
-
-      // Emit to event bus (single source of truth)
-      orderEventBus.emitExchangeUpdate({
-        orderId,
-        symbol,
-        status,
-        filledQty,
-        avgPrice,
-        timestamp: Date.now(),
-      });
-    }
   }
 
   /**

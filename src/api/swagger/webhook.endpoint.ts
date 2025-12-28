@@ -16,69 +16,36 @@
  *           schema:
  *             $ref: '#/components/schemas/WebhookPayload'
  *           examples:
+ *             buyLimit:
+ *               summary: Buy order (Limit)
+ *               value:
+ *                 side: "sell"
+ *                 symbol: "ETHUSDT.P"
+ *                 quantity: "0.02"
+ *                 orderType: "Limit"
+ *                 price: "2900"
  *             buyMarket:
  *               summary: Buy order (Market)
  *               value:
- *                 action: "Buy"
- *                 symbol: "BTCUSDT"
- *                 quantity: 0.001
+ *                 side: "buy"
+ *                 symbol: "ETHUSDT.P"
+ *                 quantity: "0.02"
  *                 orderType: "Market"
- *             buyLimit:
- *               summary: Buy order (Limit with stop loss and take profit)
+ *             sellLimit:
+ *               summary: Sell order (Limit)
  *               value:
- *                 action: "Buy"
- *                 symbol: "BTCUSDT"
- *                 quantity: 0.001
+ *                 side: "sell"
+ *                 symbol: "ETHUSDT.P"
+ *                 quantity: "0.02"
  *                 orderType: "Limit"
- *                 price: 50000
- *                 stopLoss: 49000
- *                 takeProfit: 51000
- *             buyLimitWithRetry:
- *               summary: Buy order (Limit with retry configuration)
- *               value:
- *                 action: "Buy"
- *                 symbol: "ETHUSDT"
- *                 quantity: 0.1
- *                 orderType: "Limit"
- *                 price: 3000
- *                 limitOrderRetry:
- *                   enabled: true
- *                   checkDelayMs: 5000
- *                   priceOffset: 0.0001
- *             buyLimitNoRetry:
- *               summary: Buy order (Limit without retry)
- *               value:
- *                 action: "Buy"
- *                 symbol: "BTCUSDT"
- *                 quantity: 0.001
- *                 orderType: "Limit"
- *                 price: 50000
- *                 limitOrderRetry:
- *                   enabled: false
- *             sell:
+ *                 price: "2900"
+ *             sellMarket:
  *               summary: Sell order (Market)
  *               value:
- *                 action: "Sell"
- *                 symbol: "ETHUSDT"
- *                 quantity: 0.1
+ *                 side: "sell"
+ *                 symbol: "ETHUSDT.P"
+ *                 quantity: "0.02"
  *                 orderType: "Market"
- *             sellLimitWithRetry:
- *               summary: Sell order (Limit with retry configuration)
- *               value:
- *                 action: "Sell"
- *                 symbol: "ETHUSDT"
- *                 quantity: 0.1
- *                 orderType: "Limit"
- *                 price: 3000
- *                 limitOrderRetry:
- *                   enabled: true
- *                   checkDelayMs: 5000
- *                   priceOffset: 0.0001
- *             close:
- *               summary: Close position
- *               value:
- *                 action: "close"
- *                 symbol: "BTCUSDT"
  *     responses:
  *       200:
  *         description: Trade executed successfully
@@ -109,4 +76,3 @@
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  */
-

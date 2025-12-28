@@ -1,5 +1,5 @@
 // Bybit Client Types
-import type { Action } from "../../core/types";
+import type { Action } from "../../types";
 
 export interface BybitConfig {
   apiKey: string;
@@ -244,7 +244,7 @@ export interface VerifyBybitSuccessResponse {
   message: string;
   connected: true;
   authenticated: true;
-  mode: import("../../core/types").TradingMode;
+  mode: import("../../types").TradingMode;
   demoTrading: boolean;
   serverTime: ServerTimeResponse;
   balance: WalletBalanceResult;
@@ -255,7 +255,7 @@ export interface VerifyBybitErrorResponse {
   message: string;
   connected: boolean;
   authenticated: false;
-  mode: import("../../core/types").TradingMode;
+  mode: import("../../types").TradingMode;
   demoTrading: boolean;
   error: string;
   troubleshooting?: {
