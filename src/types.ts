@@ -1,4 +1,4 @@
-import { OrderSideV5 } from "bybit-api";
+import { OrderResultV5, OrderSideV5, OrderTypeV5 } from "bybit-api";
 
 // Global Types - Shared across the entire application
 
@@ -39,7 +39,7 @@ export enum OrderStatus {
 export interface PlaceOrderParams {
   symbol: string;
   side: OrderSideV5;
-  orderType: OrderType;
+  orderType: OrderTypeV5;
   quantity: string;
   price?: string;
   stopLoss?: string;
@@ -48,11 +48,7 @@ export interface PlaceOrderParams {
 
 export interface OrderResult {
   success: boolean;
-  orderId?: string;
-  error?: string;
-  data?: unknown;
-  filled?: boolean; // Whether the order was filled
-  filledPrice?: number; // The actual price at which the order was filled
+  data?: OrderResultV5;
 }
 
 // TradingView Types

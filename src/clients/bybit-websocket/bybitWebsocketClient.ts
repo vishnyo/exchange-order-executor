@@ -14,12 +14,12 @@ import {
   BYBIT_SUCCESS_CODE,
   DEFAULT_ERROR_MESSAGE,
 } from "../../constants";
-import type { OrderParamsV5, OrderResultV5 } from "bybit-api";
+import type { OrderParamsV5, OrderResultV5, OrderStatusV5 } from "bybit-api";
 
 interface OrderFillPromise {
   resolve: (result: {
     filled: boolean;
-    orderStatus: string;
+    orderStatus: "Filled" | "PartiallyFilled" | "Cancelled" | "Rejected";
     filledPrice?: number;
     data?: unknown;
   }) => void;
@@ -347,6 +347,40 @@ export class BybitWebsocketClient {
     }
   }
 
+  async cancelOrder(orderId: string, symbol: string): Promise<OrderResult> {
+    try {
+      if (!this.wsClient) {
+        return {
+          success: false,
+        };
+      }
+
+      const response = await this.wsClient.sendWSAPIRequest(
+        WS_KEY_MAP.v5PrivateTrade,
+        "order.cancel",
+        {
+          category: BYBIT_CATEGORY_LINEAR,
+          symbol: symbol,
+          orderId: orderId,
+        }
+      );
+
+      return {
+        success: true,
+        data: response.data as OrderResultV5,
+      };
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      logWithContext(LogLevel.Error, "Error canceling order", {
+        error: errorMessage,
+      });
+
+      return {
+        success: false,
+      };
+    }
+  }
   /**
    * Schedule reconnection attempt
    */
@@ -464,15 +498,12 @@ export class BybitWebsocketClient {
       );
       return {
         success: false,
-        error:
-          "WebSocket Trade API does not support demo trading. Use REST API for demo trading, or configure testnet for WebSocket.",
       };
     }
 
     if (!this.wsClient) {
       return {
         success: false,
-        error: "WebSocket client not initialized",
       };
     }
 
@@ -528,8 +559,6 @@ export class BybitWebsocketClient {
 
         return {
           success: true,
-          orderId: orderResult.orderId,
-          filled: false, // WebSocket submission doesn't determine filled status
           data: orderResult,
         };
       } else {
@@ -542,8 +571,6 @@ export class BybitWebsocketClient {
 
         return {
           success: false,
-          error: errorMsg,
-          data: response,
         };
       }
     } catch (error) {
@@ -556,7 +583,6 @@ export class BybitWebsocketClient {
 
       return {
         success: false,
-        error: errorMessage,
       };
     }
   }
@@ -565,11 +591,9 @@ export class BybitWebsocketClient {
     orderId: string,
     options: {
       timeoutMs?: number;
-      symbol?: string; // Optional symbol for logging
     } = {}
   ): Promise<{
-    filled: boolean;
-    orderStatus: string;
+    orderStatus: OrderStatusV5;
     filledPrice?: number;
     data?: unknown;
   }> {
@@ -585,11 +609,11 @@ export class BybitWebsocketClient {
       // Set up timeout
       const timeout = setTimeout(() => {
         this.pendingOrderFills.delete(orderId);
-        reject(
-          new Error(
-            `Timeout waiting for order ${orderId} to fill (${timeoutMs}ms)`
-          )
-        );
+        resolve({
+          orderStatus: "Timeout of waiting for order to fill",
+          filledPrice: undefined,
+          data: undefined,
+        });
       }, timeoutMs);
 
       // Store the promise resolver
@@ -601,7 +625,6 @@ export class BybitWebsocketClient {
 
       logWithContext(LogLevel.Debug, "Waiting for order fill via WebSocket", {
         orderId,
-        symbol: options.symbol,
         timeoutMs,
       });
     });
