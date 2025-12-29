@@ -591,6 +591,9 @@ export class BybitWebsocketClient {
       // Set up timeout
       const timeout = setTimeout(() => {
         this.pendingOrderFills.delete(orderId);
+        logWithContext(LogLevel.Warn, "Timeout of waiting for order to fill", {
+          orderId,
+        });
         reject(new Error("Timeout of waiting for order to fill"));
       }, timeoutMs);
 
@@ -603,13 +606,16 @@ export class BybitWebsocketClient {
 
       logWithContext(LogLevel.Debug, "Waiting for order fill via WebSocket", {
         orderId,
-        timeoutMs,
       });
     });
   }
 
   async getCurrentPrice(symbol: string): Promise<string | null> {
     try {
+      logWithContext(LogLevel.Debug, "Getting current price", {
+        symbol,
+      });
+
       const response = await this.restClient.getTickers({
         category: BYBIT_CATEGORY_LINEAR,
         symbol: symbol,

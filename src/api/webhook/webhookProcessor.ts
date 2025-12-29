@@ -95,7 +95,7 @@ export async function processWebhookRequest(
       symbol,
     });
 
-    // Wait for order to fill
+    // Order placement successful, waiting for fill
     try {
       const orderFillResult =
         await bybitWebsocketClient.waitForOrderFill(orderId);
@@ -136,13 +136,6 @@ export async function processWebhookRequest(
         error instanceof Error && error.message.includes("Timeout");
 
       if (isTimeout) {
-        logWithContext(LogLevel.Warn, "Order fill timeout, retrying", {
-          queueId,
-          requestId,
-          orderId,
-          symbol,
-        });
-
         try {
           await cancelOrderRequest(orderId, symbol);
 
@@ -171,13 +164,6 @@ export async function processWebhookRequest(
           const retryOrderResult = await placeOrderRequest(retryOrderParams);
 
           if (!retryOrderResult.success || !retryOrderResult.data?.orderId) {
-            logWithContext(LogLevel.Error, "Retry order placement failed", {
-              queueId,
-              requestId,
-              symbol,
-              result: retryOrderResult,
-            });
-
             updateQueueItemStatus(queueId, {
               requestId,
               status: RequestQueueStatus.Failed,
@@ -187,15 +173,6 @@ export async function processWebhookRequest(
 
           const retryOrderId = retryOrderResult.data.orderId;
 
-          logWithContext(LogLevel.Info, "Retry order placed successfully", {
-            queueId,
-            requestId,
-            retryOrderId,
-            symbol,
-            newPrice,
-          });
-
-          // Wait for retry order to fill
           const retryFillResult =
             await bybitWebsocketClient.waitForOrderFill(retryOrderId);
 
@@ -204,26 +181,10 @@ export async function processWebhookRequest(
               requestId,
               status: RequestQueueStatus.Completed,
             });
-
-            logWithContext(LogLevel.Info, "Retry order filled successfully", {
-              queueId,
-              requestId,
-              retryOrderId,
-              symbol,
-              filledPrice: retryFillResult.filledPrice,
-            });
           } else {
             updateQueueItemStatus(queueId, {
               requestId,
               status: RequestQueueStatus.Failed,
-            });
-
-            logWithContext(LogLevel.Warn, "Retry order not filled", {
-              queueId,
-              requestId,
-              retryOrderId,
-              symbol,
-              orderStatus: retryFillResult.orderStatus,
             });
           }
         } catch (retryError) {
@@ -232,10 +193,7 @@ export async function processWebhookRequest(
             requestId,
             orderId,
             symbol,
-            error:
-              retryError instanceof Error
-                ? retryError.message
-                : String(retryError),
+            error: retryError,
           });
 
           updateQueueItemStatus(queueId, {
@@ -250,7 +208,7 @@ export async function processWebhookRequest(
           requestId,
           orderId,
           symbol,
-          error: error instanceof Error ? error.message : String(error),
+          error,
         });
 
         updateQueueItemStatus(queueId, {
@@ -259,6 +217,8 @@ export async function processWebhookRequest(
         });
       }
     }
+
+    // ===============================
   } catch (error) {
     logWithContext(LogLevel.Error, "Order placement failed", {
       queueId,

@@ -6,10 +6,17 @@ import { bybitWebsocketClient } from "../../index";
 export async function placeOrderRequest(
   params: PlaceOrderParams
 ): Promise<OrderResult> {
-  console.log("params", params);
-
   try {
+    logWithContext(LogLevel.Info, "Placing order", {
+      params,
+    });
+
     const result = await bybitWebsocketClient.submitOrder(params);
+
+    logWithContext(LogLevel.Info, "Order placed", {
+      params,
+      result,
+    });
 
     return result;
   } catch (error) {
@@ -27,7 +34,16 @@ export async function cancelOrderRequest(
   symbol: string
 ): Promise<OrderResult | undefined> {
   try {
+    logWithContext(LogLevel.Info, "Canceling order", {
+      orderId,
+    });
+
     const result = await bybitWebsocketClient.cancelOrder(orderId, symbol);
+
+    logWithContext(LogLevel.Info, "Order canceled", {
+      orderId,
+    });
+
     return result;
   } catch (error) {
     logWithContext(LogLevel.Error, "Error canceling order", {
