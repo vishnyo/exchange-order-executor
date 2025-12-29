@@ -11,14 +11,6 @@ export enum OrderType {
 export enum Action {
   Buy = "buy",
   Sell = "sell",
-  Close = "close",
-}
-
-export enum QueueStatus {
-  Pending = "pending",
-  Processing = "processing",
-  Completed = "completed",
-  Failed = "failed",
 }
 
 export enum TradingMode {
@@ -127,11 +119,5 @@ export type WebhookPayload<T extends MarketOrder | LimitOrder> = T & {
   symbol: string; // "BTCUSDT.P", "ETHUSDT.P"
   webhookToken?: string;
 };
-
-// Generic Error Types
-export interface GenericError {
-  message?: string;
-  response?: { data?: unknown };
-}
 
 export { LogLevel } from "./services/logger/logger.types";
