@@ -604,7 +604,7 @@ export class BybitWebsocketClient {
         timeout,
       });
 
-      logWithContext(LogLevel.Debug, "Waiting for order fill via WebSocket", {
+      logWithContext(LogLevel.Info, "Waiting for order fill via WebSocket", {
         orderId,
       });
     });
@@ -612,7 +612,7 @@ export class BybitWebsocketClient {
 
   async getCurrentPrice(symbol: string): Promise<string | null> {
     try {
-      logWithContext(LogLevel.Debug, "Getting current price", {
+      logWithContext(LogLevel.Info, "Getting current price", {
         symbol,
       });
 
@@ -631,17 +631,15 @@ export class BybitWebsocketClient {
           };
 
           if (tickerData.lastPrice) {
-            logWithContext(LogLevel.Debug, "Current price retrieved");
+            logWithContext(LogLevel.Info, "Current price retrieved");
 
             return tickerData.lastPrice;
           }
         }
       }
 
-      logWithContext(LogLevel.Warn, "Failed to get current price", {
+      logWithContext(LogLevel.Error, "Retrieved price is null", {
         symbol,
-        retCode: response.retCode,
-        retMsg: response.retMsg,
       });
 
       return null;

@@ -1,4 +1,4 @@
-import { OrderSideV5, OrderStatusV5 } from "bybit-api";
+import { OrderSideV5 } from "bybit-api";
 import { logWithContext } from "../../services/logger/logger";
 import {
   cancelOrderRequest,
@@ -14,11 +14,11 @@ import {
 } from "../../types";
 import { truncateString } from "../../utils/utils";
 import { bybitWebsocketClient } from "../..";
-import {
-  addRequestToQueue,
-  RequestQueueStatus,
-  updateQueueItemStatus,
-} from "../../services/requestsQueue/requestsQueue";
+// import {
+//   addRequestToQueue,
+//   RequestQueueStatus,
+//   updateQueueItemStatus,
+// } from "../../services/requestsQueue/requestsQueue";
 import { v4 as uuidv4 } from "uuid";
 
 function convertSideToOrderSideV5(side: string): OrderSideV5 {
@@ -65,171 +65,68 @@ export async function processWebhookRequest(
     takeProfit,
   };
 
-  addRequestToQueue(queueId, orderParams);
+  // Place order
+  const placeOrderResult = await placeOrderRequest(orderParams);
 
+  if (!placeOrderResult.success || !placeOrderResult.data?.orderId) {
+    return;
+  }
+
+  const orderId = placeOrderResult.data.orderId;
+
+  // Order placement successful, waiting for fill
   try {
-    // Place order
-    const placeOrderResult = await placeOrderRequest(orderParams);
+    const orderFillResult =
+      await bybitWebsocketClient.waitForOrderFill(orderId);
 
-    if (!placeOrderResult.success || !placeOrderResult.data?.orderId) {
-      logWithContext(LogLevel.Error, "Order placement failed", {
+    if (orderFillResult.orderStatus === "Filled") {
+      logWithContext(LogLevel.Info, "Order filled successfully", {
         queueId,
         requestId,
+        orderId,
         symbol,
-        result: placeOrderResult,
+        filledPrice: orderFillResult.filledPrice,
       });
-
-      updateQueueItemStatus(queueId, {
+    } else if (
+      orderFillResult.orderStatus === "Cancelled" ||
+      orderFillResult.orderStatus === "Rejected"
+    ) {
+      logWithContext(LogLevel.Warn, "Order cancelled or rejected", {
+        queueId,
         requestId,
-        status: RequestQueueStatus.Failed,
+        orderId,
+        symbol,
+        orderStatus: orderFillResult.orderStatus,
       });
-      return;
     }
-
-    const orderId = placeOrderResult.data.orderId;
-
-    logWithContext(LogLevel.Info, "Order placed successfully", {
-      queueId,
-      requestId,
-      orderId,
-      symbol,
-    });
-
-    // Order placement successful, waiting for fill
-    try {
-      const orderFillResult =
-        await bybitWebsocketClient.waitForOrderFill(orderId);
-
-      if (orderFillResult.orderStatus === "Filled") {
-        updateQueueItemStatus(queueId, {
-          requestId,
-          status: RequestQueueStatus.Completed,
-        });
-
-        logWithContext(LogLevel.Info, "Order filled successfully", {
-          queueId,
-          requestId,
-          orderId,
-          symbol,
-          filledPrice: orderFillResult.filledPrice,
-        });
-      } else if (
-        orderFillResult.orderStatus === "Cancelled" ||
-        orderFillResult.orderStatus === "Rejected"
-      ) {
-        updateQueueItemStatus(queueId, {
-          requestId,
-          status: RequestQueueStatus.Failed,
-        });
-
-        logWithContext(LogLevel.Warn, "Order cancelled or rejected", {
-          queueId,
-          requestId,
-          orderId,
-          symbol,
-          orderStatus: orderFillResult.orderStatus,
-        });
-      }
-    } catch (error) {
-      // Handle timeout or other errors waiting for fill
-      const isTimeout =
-        error instanceof Error && error.message.includes("Timeout");
-
-      if (isTimeout) {
-        try {
-          await cancelOrderRequest(orderId, symbol);
-
-          const newPrice = await bybitWebsocketClient.getCurrentPrice(symbol);
-
-          if (!newPrice) {
-            updateQueueItemStatus(queueId, {
-              requestId,
-              status: RequestQueueStatus.Failed,
-            });
-            return;
-          }
-
-          const retryOrderParams: PlaceOrderParams = {
-            requestId: uuidv4(), // New requestId for retry
-            symbol,
-            side,
-            orderType: OrderType.Limit,
-            quantity,
-            price: newPrice,
-            stopLoss,
-            takeProfit,
-          };
-
-          // Place retry order
-          const retryOrderResult = await placeOrderRequest(retryOrderParams);
-
-          if (!retryOrderResult.success || !retryOrderResult.data?.orderId) {
-            updateQueueItemStatus(queueId, {
-              requestId,
-              status: RequestQueueStatus.Failed,
-            });
-            return;
-          }
-
-          const retryOrderId = retryOrderResult.data.orderId;
-
-          const retryFillResult =
-            await bybitWebsocketClient.waitForOrderFill(retryOrderId);
-
-          if (retryFillResult.orderStatus === "Filled") {
-            updateQueueItemStatus(queueId, {
-              requestId,
-              status: RequestQueueStatus.Completed,
-            });
-          } else {
-            updateQueueItemStatus(queueId, {
-              requestId,
-              status: RequestQueueStatus.Failed,
-            });
-          }
-        } catch (retryError) {
-          logWithContext(LogLevel.Error, "Error during order retry", {
-            queueId,
-            requestId,
-            orderId,
-            symbol,
-            error: retryError,
-          });
-
-          updateQueueItemStatus(queueId, {
-            requestId,
-            status: RequestQueueStatus.Failed,
-          });
-        }
-      } else {
-        // Other error waiting for fill
-        logWithContext(LogLevel.Error, "Error waiting for order fill", {
-          queueId,
-          requestId,
-          orderId,
-          symbol,
-          error,
-        });
-
-        updateQueueItemStatus(queueId, {
-          requestId,
-          status: RequestQueueStatus.Failed,
-        });
-      }
-    }
-
-    // ===============================
   } catch (error) {
-    logWithContext(LogLevel.Error, "Order placement failed", {
-      queueId,
-      requestId,
-      symbol,
-      error: error instanceof Error ? error.message : String(error),
-    });
+    const isTimeout =
+      error instanceof Error && error.message.includes("Timeout");
 
-    updateQueueItemStatus(queueId, {
-      requestId,
-      status: RequestQueueStatus.Failed,
-    });
+    if (isTimeout) {
+      await cancelOrderRequest(orderId, symbol);
+
+      const newPrice = await bybitWebsocketClient.getCurrentPrice(symbol);
+
+      if (!newPrice) {
+        return;
+      }
+
+      const retryOrderParams: PlaceOrderParams = {
+        requestId: uuidv4(), // New requestId for retry
+        symbol,
+        side,
+        orderType: OrderType.Limit,
+        quantity,
+        price: newPrice,
+        stopLoss,
+        takeProfit,
+      };
+
+      await processWebhookRequest(queueId, {
+        ...retryOrderParams,
+        price: newPrice,
+      } as WebhookPayload<LimitOrder>);
+    }
   }
 }
