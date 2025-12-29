@@ -38,4 +38,4 @@ export const DEFAULT_ERROR_MESSAGE = "Unknown error";
 
 // Logging configuration
 export const DEFAULT_LOG_LEVEL_PRODUCTION = "info";
-export const DEFAULT_LOG_LEVEL_DEVELOPMENT = "debug";
+export const DEFAULT_LOG_LEVEL_DEVELOPMENT = "info";

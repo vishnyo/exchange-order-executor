@@ -44,7 +44,7 @@ export class AppStateService {
    */
   enable(): void {
     if (this.currentState === AppState.Enabled) {
-      logWithContext(LogLevel.Debug, "Application is already enabled", {});
+      logWithContext(LogLevel.Info, "Application is already enabled", {});
       return;
     }
 
@@ -60,7 +60,7 @@ export class AppStateService {
    */
   disable(): void {
     if (this.currentState === AppState.Disabled) {
-      logWithContext(LogLevel.Debug, "Application is already disabled", {});
+      logWithContext(LogLevel.Info, "Application is already disabled", {});
       return;
     }
 
