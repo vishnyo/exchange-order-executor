@@ -52,7 +52,7 @@ export function updateQueueItemStatus(
     );
     return;
   }
-  const request = queue.find((item) => item.request.id === requestId);
+  const request = queue.find((item) => item.request.requestId === requestId);
   if (!request) {
     logWithContext(
       LogLevel.Error,
