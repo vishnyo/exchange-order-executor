@@ -1,14 +1,14 @@
 import { Request } from "express";
-import type { WebhookPayload, MarketOrder, LimitOrder } from "../types";
+import type { WebhookPayload, MarketOrder, LimitOrder } from "src/types";
 import {
   validateSide,
   validateSymbol,
   validateQuantity,
   validatePrice,
   validateOrderType,
-} from "./fieldValidations";
-import { OrderType } from "../types";
-import { loadEnvironment } from "../utils/envLoader";
+} from "src/validators/fieldValidations";
+import { OrderType } from "src/types";
+import { loadEnvironment } from "src/utils/envLoader";
 
 loadEnvironment();
 

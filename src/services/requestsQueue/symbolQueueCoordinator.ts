@@ -1,6 +1,6 @@
-import { LogLevel, WebhookPayload, MarketOrder, LimitOrder } from "../../types";
-import { logWithContext } from "../logger/logger";
-import { processWebhookRequest } from "../webhook/webhookProcessor";
+import { LogLevel, WebhookPayload, MarketOrder, LimitOrder } from "src/types";
+import { logWithContext } from "src/services/logger/logger";
+import { processWebhookRequest } from "src/services/webhookProcessor/webhookProcessor";
 
 /**
  * Symbol-based queue coordinator

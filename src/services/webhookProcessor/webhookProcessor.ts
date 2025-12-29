@@ -1,6 +1,9 @@
 import { OrderSideV5 } from "bybit-api";
-import { logWithContext } from "../logger/logger";
-import { cancelOrderRequest, placeOrderRequest } from "../request/request";
+import { logWithContext } from "src/services/logger/logger";
+import {
+  cancelOrderRequest,
+  placeOrderRequest,
+} from "src/services/request/request";
 import {
   WebhookPayload,
   LogLevel,
@@ -8,9 +11,9 @@ import {
   LimitOrder,
   PlaceOrderParams,
   OrderType,
-} from "../../types";
-import { truncateString } from "../../utils/utils";
-import { bybitWebsocketClient } from "../..";
+} from "src/types";
+import { truncateString } from "src/utils/utils";
+import { bybitWebsocketClient } from "src/index";
 
 function convertSideToOrderSideV5(side: string): OrderSideV5 {
   return side.toLowerCase() === "buy" ? "Buy" : "Sell";

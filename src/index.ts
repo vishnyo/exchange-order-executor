@@ -1,27 +1,27 @@
 import express, { Request, Response } from "express";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
-import { BybitWebsocketClient } from "./services/bybitWebsocketClient/bybitWebsocketClient";
+import { BybitWebsocketClient } from "src/services/bybitWebsocketClient/bybitWebsocketClient";
 import {
   validateWebhook,
   getErrorMessage,
-} from "./validators/paramsValidations";
-import type { WebhookPayload, MarketOrder, LimitOrder } from "./types";
-import { TradingMode } from "./types";
-import { LogLevel } from "./services/logger/logger.types";
-import { setupSwagger } from "./services/swagger";
-import { logger, logWithContext } from "./services/logger/logger";
-import { loadEnvironment } from "./utils/envLoader";
-import { setupNodeProcessHandlers } from "./utils/nodeProcessHandlers";
-import { errorCodeToStatusCode } from "./utils/errorCodeToStatusCode";
+} from "src/validators/paramsValidations";
+import type { WebhookPayload, MarketOrder, LimitOrder } from "src/types";
+import { TradingMode } from "src/types";
+import { LogLevel } from "src/services/logger/logger.types";
+import { setupSwagger } from "src/services/swagger";
+import { logger, logWithContext } from "src/services/logger/logger";
+import { loadEnvironment } from "src/utils/envLoader";
+import { setupNodeProcessHandlers } from "src/utils/nodeProcessHandlers";
+import { errorCodeToStatusCode } from "src/utils/errorCodeToStatusCode";
 import {
   RATE_LIMIT_WINDOW_MS,
   RATE_LIMIT_MAX_REQUESTS,
   EXPRESS_BODY_PARSER_LIMIT,
   DEFAULT_PORT,
-} from "./constants";
-import { appState } from "./services/appState/appState";
-import { symbolQueueCoordinator } from "./services/requestsQueue/symbolQueueCoordinator";
+} from "src/constants";
+import { appState } from "src/services/appState/appState";
+import { symbolQueueCoordinator } from "src/services/requestsQueue/symbolQueueCoordinator";
 
 loadEnvironment();
 

@@ -1,7 +1,7 @@
-import type { PlaceOrderParams, OrderResult } from "../../types";
-import { LogLevel } from "../logger/logger.types";
-import { logWithContext } from "../logger/logger";
-import { bybitWebsocketClient } from "../../index";
+import type { PlaceOrderParams, OrderResult } from "src/types";
+import { LogLevel } from "src/services/logger/logger.types";
+import { logWithContext } from "src/services/logger/logger";
+import { bybitWebsocketClient } from "src/index";
 
 export async function placeOrderRequest(
   params: PlaceOrderParams

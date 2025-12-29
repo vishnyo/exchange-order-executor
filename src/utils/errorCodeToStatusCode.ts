@@ -1,4 +1,4 @@
-import { WebhookValidationError } from "../validators/paramsValidations";
+import { WebhookValidationError } from "src/validators/paramsValidations";
 
 /**
  * Maps webhook validation error to HTTP status code

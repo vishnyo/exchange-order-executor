@@ -5,8 +5,8 @@ import {
   MAX_QUANTITY,
   MIN_PRICE,
   MAX_PRICE,
-} from "../constants";
-import { Action, OrderType } from "../types";
+} from "src/constants";
+import { Action, OrderType } from "src/types";
 
 interface ValidationResult {
   valid: boolean;

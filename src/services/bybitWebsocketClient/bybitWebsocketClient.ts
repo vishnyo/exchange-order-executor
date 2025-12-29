@@ -1,13 +1,13 @@
 import { WebsocketClient, WS_KEY_MAP, RestClientV5 } from "bybit-api";
-import type { PlaceOrderParams, OrderResult } from "../../types";
-import { OrderType, TradingMode, OrderStatus } from "../../types";
-import { LogLevel } from "../../services/logger/logger.types";
-import { logWithContext } from "../../services/logger/logger";
+import type { PlaceOrderParams, OrderResult } from "src/types";
+import { OrderType, TradingMode, OrderStatus } from "src/types";
+import { LogLevel } from "src/services/logger/logger.types";
+import { logWithContext } from "src/services/logger/logger";
 import {
   BYBIT_CATEGORY_LINEAR,
   BYBIT_SUCCESS_CODE,
   DEFAULT_ERROR_MESSAGE,
-} from "../../constants";
+} from "src/constants";
 import type { OrderParamsV5, OrderResultV5, OrderStatusV5 } from "bybit-api";
 
 interface OrderFillPromise {
