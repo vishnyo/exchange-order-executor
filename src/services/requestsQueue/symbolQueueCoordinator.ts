@@ -4,7 +4,7 @@ import { processWebhookRequest } from "../../api/webhook/webhookProcessor";
 
 /**
  * Symbol-based queue coordinator
- * Ensures orders for the same symbol are processed sequentially
+ * Ensures orders for the same symbol are processed one after another
  */
 class SymbolQueueCoordinator {
   // Map of symbol -> queue of pending requests
@@ -20,9 +20,9 @@ class SymbolQueueCoordinator {
   private processingLocks = new Map<string, boolean>();
 
   /**
-   * Add a request to the symbol queue and process if available
+   * Queue a request for processing (processes one after another per symbol)
    */
-  async enqueueAndProcess(
+  async queue(
     queueId: string,
     data: WebhookPayload<MarketOrder | LimitOrder>
   ): Promise<void> {
@@ -119,20 +119,6 @@ class SymbolQueueCoordinator {
         this.symbolQueues.delete(symbol);
       }
     }
-  }
-
-  /**
-   * Get queue status for a symbol
-   */
-  getQueueStatus(symbol: string): {
-    queueLength: number;
-    isProcessing: boolean;
-  } {
-    const queue = this.symbolQueues.get(symbol);
-    return {
-      queueLength: queue?.length || 0,
-      isProcessing: this.processingLocks.get(symbol) || false,
-    };
   }
 }
 

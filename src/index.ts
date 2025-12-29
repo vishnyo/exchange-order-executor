@@ -125,13 +125,13 @@ app.post(
       >;
       const queueId = v4();
 
-      // Add to symbol-based queue (processes sequentially per symbol)
+      // Queue request (processes one after another per symbol)
       // This is non-blocking - returns immediately
       symbolQueueCoordinator
-        .enqueueAndProcess(queueId, req.body)
+        .queue(queueId, req.body)
         .catch((error: unknown) => {
           // Log errors but don't fail the response since we already returned 202
-          logWithContext(LogLevel.Error, "Error enqueueing request", {
+          logWithContext(LogLevel.Error, "Error queueing request", {
             queueId,
             symbol,
             side,
