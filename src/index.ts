@@ -28,8 +28,9 @@ loadEnvironment();
 const app = express();
 
 // Trust proxy - required when behind a reverse proxy (like Render)
+// Trust only the first proxy (Render's reverse proxy) to prevent IP spoofing
 // This allows Express to correctly identify the client's IP address
-app.set("trust proxy", true);
+app.set("trust proxy", 1);
 
 app.use(helmet());
 
