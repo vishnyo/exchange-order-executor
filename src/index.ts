@@ -28,9 +28,10 @@ loadEnvironment();
 const app = express();
 
 // Trust proxy - required when behind a reverse proxy (like Render)
-// Trust only the first proxy (Render's reverse proxy) to prevent IP spoofing
+// Render.com uses 3 proxies in their infrastructure
 // This allows Express to correctly identify the client's IP address
-app.set("trust proxy", 1);
+// Reference: https://community.render.com/t/what-number-of-proxies-sit-in-front-of-an-express-app-deployed-on-render/35981
+app.set("trust proxy", 3);
 
 app.use(helmet());
 
@@ -44,6 +45,10 @@ const webhookRateLimiter = rateLimit({
   },
   standardHeaders: true,
   legacyHeaders: false,
+  // Skip trust proxy validation since we're behind Render's known proxy infrastructure
+  validate: {
+    trustProxy: false,
+  },
 });
 
 setupSwagger(app);
