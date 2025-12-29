@@ -396,9 +396,7 @@ export class BybitWebsocketClient {
       };
     }
   }
-  /**
-   * Schedule reconnection attempt
-   */
+
   private scheduleReconnect(): void {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -432,9 +430,6 @@ export class BybitWebsocketClient {
     }, delay);
   }
 
-  /**
-   * Disconnect WebSocket
-   */
   async disconnect(): Promise<void> {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -443,11 +438,7 @@ export class BybitWebsocketClient {
 
     if (this.wsClient) {
       try {
-        // Close all WebSocket connections
-        // The SDK doesn't have closeAll, but we can close individual connections
-        // For now, just set to null and let garbage collection handle it
-        // The SDK will handle cleanup on its own
-        logWithContext(LogLevel.Info, "WebSocket disconnecting", {});
+        logWithContext(LogLevel.Info, "WebSocket disconnecting");
       } catch (error) {
         logWithContext(LogLevel.Error, "Error disconnecting WebSocket", {
           error: error instanceof Error ? error.message : String(error),
@@ -460,16 +451,10 @@ export class BybitWebsocketClient {
     this.isConnecting = false;
   }
 
-  /**
-   * Check if WebSocket is connected
-   */
   isWebSocketConnected(): boolean {
     return this.isConnected;
   }
 
-  /**
-   * Get connection status
-   */
   getStatus(): {
     connected: boolean;
     connecting: boolean;
@@ -482,22 +467,6 @@ export class BybitWebsocketClient {
     };
   }
 
-  /**
-   * Submit an order via WebSocket API
-   *
-   * Uses Bybit WebSocket Trade API: https://bybit-exchange.github.io/docs/v5/websocket/trade/guideline
-   *
-   * IMPORTANT: WebSocket Trade API does NOT support demo trading per Bybit documentation.
-   * This method will reject requests in demo mode - use REST API instead.
-   *
-   * The SDK automatically handles:
-   * - reqId generation (optional per API docs, but required by SDK for promise matching)
-   * - Authentication headers (X-BAPI-TIMESTAMP, X-BAPI-RECV-WINDOW, signature)
-   * - Request/response matching via reqId
-   *
-   * @param params - Order parameters (same format as REST API)
-   * @returns Order result with orderId
-   */
   async submitOrder(params: PlaceOrderParams): Promise<OrderResult> {
     // WebSocket Trade API does NOT support demo trading per Bybit documentation
     // https://bybit-exchange.github.io/docs/v5/websocket/trade/guideline
@@ -624,11 +593,7 @@ export class BybitWebsocketClient {
       // Set up timeout
       const timeout = setTimeout(() => {
         this.pendingOrderFills.delete(orderId);
-        resolve({
-          orderStatus: "Timeout of waiting for order to fill",
-          filledPrice: undefined,
-          data: undefined,
-        });
+        reject(new Error("Timeout of waiting for order to fill"));
       }, timeoutMs);
 
       // Store the promise resolver
@@ -645,19 +610,6 @@ export class BybitWebsocketClient {
     });
   }
 
-  /**
-   * Get current price for a symbol
-   * Uses Bybit REST API market endpoint: GET /v5/market/tickers
-   *
-   * @param symbol - Trading pair symbol (e.g., "BTCUSDT", "ETHUSDT")
-   * @returns Promise resolving to current price, or null if error
-   *
-   * @example
-   * const price = await wsClient.getCurrentPrice("BTCUSDT");
-   * if (price) {
-   *   console.log(`Current BTCUSDT price: ${price}`);
-   * }
-   */
   async getCurrentPrice(symbol: string): Promise<string | null> {
     try {
       const response = await this.restClient.getTickers({
@@ -694,89 +646,6 @@ export class BybitWebsocketClient {
         error instanceof Error ? error.message : String(error);
 
       logWithContext(LogLevel.Error, "Error getting current price", {
-        symbol,
-        error: errorMessage,
-      });
-
-      return null;
-    }
-  }
-
-  /**
-   * Get ticker data for a symbol (includes current price, bid, ask, 24h stats, etc.)
-   * Uses Bybit REST API market endpoint: GET /v5/market/tickers
-   *
-   * @param symbol - Trading pair symbol (e.g., "BTCUSDT", "ETHUSDT")
-   * @returns Promise resolving to ticker data, or null if error
-   *
-   * @example
-   * const ticker = await wsClient.getTicker("BTCUSDT");
-   * if (ticker) {
-   *   console.log(`Last Price: ${ticker.lastPrice}`);
-   *   console.log(`Bid: ${ticker.bid1Price}, Ask: ${ticker.ask1Price}`);
-   *   console.log(`24h High: ${ticker.highPrice24h}, Low: ${ticker.lowPrice24h}`);
-   * }
-   */
-  async getTicker(symbol: string): Promise<{
-    symbol: string;
-    lastPrice: string;
-    bid1Price: string;
-    ask1Price: string;
-    highPrice24h: string;
-    lowPrice24h: string;
-    volume24h: string;
-    turnover24h: string;
-  } | null> {
-    try {
-      const response = await this.restClient.getTickers({
-        category: BYBIT_CATEGORY_LINEAR,
-        symbol: symbol,
-      });
-
-      if (response.retCode === BYBIT_SUCCESS_CODE && response.result?.list) {
-        const ticker = response.result.list[0];
-        if (ticker) {
-          logWithContext(LogLevel.Debug, "Ticker data retrieved", {
-            symbol,
-            lastPrice: (ticker as { lastPrice?: string }).lastPrice,
-          });
-
-          const tickerData = ticker as {
-            symbol?: string;
-            lastPrice?: string;
-            bid1Price?: string;
-            ask1Price?: string;
-            highPrice24h?: string;
-            lowPrice24h?: string;
-            volume24h?: string;
-            turnover24h?: string;
-          };
-
-          return {
-            symbol: tickerData.symbol || symbol,
-            lastPrice: tickerData.lastPrice || "0",
-            bid1Price: tickerData.bid1Price || "0",
-            ask1Price: tickerData.ask1Price || "0",
-            highPrice24h: tickerData.highPrice24h || "0",
-            lowPrice24h: tickerData.lowPrice24h || "0",
-            volume24h: tickerData.volume24h || "0",
-            turnover24h: tickerData.turnover24h || "0",
-          };
-        }
-      }
-
-      logWithContext(LogLevel.Warn, "Failed to get ticker data", {
-        symbol,
-        retCode: response.retCode,
-        retMsg: response.retMsg,
-      });
-
-      return null;
-    } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-
-      logWithContext(LogLevel.Error, "Error getting ticker data", {
         symbol,
         error: errorMessage,
       });
