@@ -14,11 +14,6 @@ import {
 } from "../../types";
 import { truncateString } from "../../utils/utils";
 import { bybitWebsocketClient } from "../..";
-// import {
-//   addRequestToQueue,
-//   RequestQueueStatus,
-//   updateQueueItemStatus,
-// } from "../../services/requestsQueue/requestsQueue";
 import { v4 as uuidv4 } from "uuid";
 
 function convertSideToOrderSideV5(side: string): OrderSideV5 {
@@ -40,7 +35,6 @@ function prepareDataForRequest(
 }
 
 export async function processWebhookRequest(
-  queueId: string,
   data: WebhookPayload<MarketOrder | LimitOrder>
 ) {
   const {
@@ -81,7 +75,6 @@ export async function processWebhookRequest(
 
     if (orderFillResult.orderStatus === "Filled") {
       logWithContext(LogLevel.Info, "Order filled successfully", {
-        queueId,
         requestId,
         orderId,
         symbol,
@@ -92,7 +85,6 @@ export async function processWebhookRequest(
       orderFillResult.orderStatus === "Rejected"
     ) {
       logWithContext(LogLevel.Warn, "Order cancelled or rejected", {
-        queueId,
         requestId,
         orderId,
         symbol,
@@ -123,7 +115,7 @@ export async function processWebhookRequest(
         takeProfit,
       };
 
-      await processWebhookRequest(queueId, {
+      await processWebhookRequest({
         ...retryOrderParams,
         price: newPrice,
       } as WebhookPayload<LimitOrder>);

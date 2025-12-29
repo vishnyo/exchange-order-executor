@@ -11,7 +11,6 @@ class SymbolQueueCoordinator {
   private symbolQueues = new Map<
     string,
     Array<{
-      queueId: string;
       data: WebhookPayload<MarketOrder | LimitOrder>;
     }>
   >();
@@ -22,21 +21,16 @@ class SymbolQueueCoordinator {
   /**
    * Queue a request for processing (processes one after another per symbol)
    */
-  async queue(
-    queueId: string,
-    data: WebhookPayload<MarketOrder | LimitOrder>
-  ): Promise<void> {
+  async queue(data: WebhookPayload<MarketOrder | LimitOrder>): Promise<void> {
     const symbol = data.symbol.replace(".P", "");
 
-    // Add to queue
     if (!this.symbolQueues.has(symbol)) {
       this.symbolQueues.set(symbol, []);
     }
-    this.symbolQueues.get(symbol)!.push({ queueId, data });
+    this.symbolQueues.get(symbol)!.push({ data });
 
-    logWithContext(LogLevel.Debug, "Request added to symbol queue", {
+    logWithContext(LogLevel.Info, "Request added to symbol queue", {
       symbol,
-      queueId,
       queueLength: this.symbolQueues.get(symbol)!.length,
     });
 
@@ -48,9 +42,8 @@ class SymbolQueueCoordinator {
    * Process the next request in the queue for a symbol
    */
   private async processNext(symbol: string): Promise<void> {
-    // Check if already processing
     if (this.processingLocks.get(symbol)) {
-      logWithContext(LogLevel.Debug, "Symbol queue is locked, waiting", {
+      logWithContext(LogLevel.Info, "Symbol queue is locked, waiting", {
         symbol,
         queueLength: this.symbolQueues.get(symbol)?.length || 0,
       });
@@ -60,7 +53,7 @@ class SymbolQueueCoordinator {
     // Get next item from queue
     const queue = this.symbolQueues.get(symbol);
     if (!queue || queue.length === 0) {
-      return; // Queue is empty
+      return;
     }
 
     const nextItem = queue[0];
@@ -68,38 +61,32 @@ class SymbolQueueCoordinator {
       return;
     }
 
-    // Lock the symbol
     this.processingLocks.set(symbol, true);
 
     logWithContext(LogLevel.Info, "Processing next request in symbol queue", {
       symbol,
-      queueId: nextItem.queueId,
       remainingInQueue: queue.length - 1,
     });
 
     try {
       // Process the request (this will wait for order fill, handle retries, etc.)
-      await processWebhookRequest(nextItem.queueId, nextItem.data);
+      await processWebhookRequest(nextItem.data);
     } catch (error) {
       logWithContext(
         LogLevel.Error,
         "Error processing request in symbol queue",
         {
           symbol,
-          queueId: nextItem.queueId,
           error: error instanceof Error ? error.message : String(error),
         }
       );
     } finally {
-      // Remove processed item from queue
       queue.shift();
 
-      // Unlock the symbol
       this.processingLocks.set(symbol, false);
 
-      logWithContext(LogLevel.Debug, "Request processing completed", {
+      logWithContext(LogLevel.Info, "Request processing completed", {
         symbol,
-        queueId: nextItem.queueId,
         remainingInQueue: queue.length,
       });
 
@@ -115,7 +102,6 @@ class SymbolQueueCoordinator {
           });
         });
       } else {
-        // Clean up empty queue
         this.symbolQueues.delete(symbol);
       }
     }

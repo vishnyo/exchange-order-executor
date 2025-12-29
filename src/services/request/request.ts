@@ -15,7 +15,6 @@ export async function placeOrderRequest(
 
     logWithContext(LogLevel.Info, "Order placed", {
       params,
-      result,
     });
 
     return result;

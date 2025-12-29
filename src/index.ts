@@ -22,7 +22,6 @@ import {
 } from "./constants";
 import { appState } from "./services/appState/appState";
 import { symbolQueueCoordinator } from "./services/requestsQueue/symbolQueueCoordinator";
-import { v4 } from "uuid";
 
 loadEnvironment();
 
@@ -123,29 +122,24 @@ app.post(
       const { symbol, side } = req.body as WebhookPayload<
         MarketOrder | LimitOrder
       >;
-      const queueId = v4();
 
       // Queue request (processes one after another per symbol)
       // This is non-blocking - returns immediately
-      symbolQueueCoordinator
-        .queue(queueId, req.body)
-        .catch((error: unknown) => {
-          // Log errors but don't fail the response since we already returned 202
-          logWithContext(LogLevel.Error, "Error queueing request", {
-            queueId,
-            symbol,
-            side,
-            error: error instanceof Error ? error.message : String(error),
-            stack: error instanceof Error ? error.stack : undefined,
-          });
+      symbolQueueCoordinator.queue(req.body).catch((error: unknown) => {
+        // Log errors but don't fail the response since we already returned 202
+        logWithContext(LogLevel.Error, "Error queueing request", {
+          symbol,
+          side,
+          error: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
         });
+      });
 
       return res.status(202).json({
         status: "success",
         message: "Order request received and will be processed",
         symbol,
         side,
-        queueId,
       });
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
@@ -180,7 +174,6 @@ app.post("/api/state/disable", (req: Request, res: Response) => {
   });
 });
 
-// Start server
 app.listen(PORT, () => {
   const serverUrl =
     process.env.SWAGGER_SERVER_URL ||
