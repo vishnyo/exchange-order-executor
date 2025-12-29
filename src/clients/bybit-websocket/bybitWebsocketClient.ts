@@ -558,10 +558,8 @@ export class BybitWebsocketClient {
         };
       }
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
       logWithContext(LogLevel.Error, "Error submitting order via WebSocket", {
-        error: errorMessage,
+        error,
         symbol: params.symbol,
       });
 

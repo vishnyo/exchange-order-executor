@@ -2,14 +2,26 @@
 node_modules/
 package-lock.json
 yarn.lock
+pnpm-lock.yaml
 
 # Environment variables
 .env
+.env.local
+.env.*.local
 .env.demo
+.env.production
+.env.testnet
+.env.test
 
 # Build output
 dist/
+build/
 *.js.map
+*.d.ts.map
+
+# TypeScript
+*.tsbuildinfo
+.tsbuildinfo
 
 # IDE
 .vscode/
@@ -17,13 +29,42 @@ dist/
 *.swp
 *.swo
 *~
+*.sublime-project
+*.sublime-workspace
 
 # OS
 .DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
 Thumbs.db
+Desktop.ini
 
 # Logs
 logs/
 *.log
 npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+pnpm-debug.log*
+
+# Testing
+coverage/
+.nyc_output/
+*.lcov
+.jest/
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+
+# Test files (uncomment if you want to ignore test files)
+# test-*.ts
+# verify-*.ts
 
