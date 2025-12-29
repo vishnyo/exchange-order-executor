@@ -1,7 +1,7 @@
 import express, { Request, Response } from "express";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
-import { BybitWebsocketClient } from "./clients/bybit-websocket/bybitWebsocketClient";
+import { BybitWebsocketClient } from "./services/bybitWebsocketClient/bybitWebsocketClient";
 import {
   validateWebhook,
   getErrorMessage,
@@ -9,7 +9,7 @@ import {
 import type { WebhookPayload, MarketOrder, LimitOrder } from "./types";
 import { TradingMode } from "./types";
 import { LogLevel } from "./services/logger/logger.types";
-import { setupSwagger } from "./api/swagger";
+import { setupSwagger } from "./services/swagger";
 import { logger, logWithContext } from "./services/logger/logger";
 import { loadEnvironment } from "./utils/envLoader";
 import { setupNodeProcessHandlers } from "./utils/nodeProcessHandlers";

@@ -1,9 +1,6 @@
 import { OrderSideV5 } from "bybit-api";
-import { logWithContext } from "../../services/logger/logger";
-import {
-  cancelOrderRequest,
-  placeOrderRequest,
-} from "../../services/request/request";
+import { logWithContext } from "../logger/logger";
+import { cancelOrderRequest, placeOrderRequest } from "../request/request";
 import {
   WebhookPayload,
   LogLevel,
