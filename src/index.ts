@@ -20,8 +20,8 @@ import {
   EXPRESS_BODY_PARSER_LIMIT,
   DEFAULT_PORT,
 } from "./constants";
-import { processWebhookRequest } from "./api/webhook/webhookProcessor";
 import { appState } from "./services/appState/appState";
+import { symbolQueueCoordinator } from "./services/requestsQueue/symbolQueueCoordinator";
 import { v4 } from "uuid";
 
 loadEnvironment();
@@ -103,17 +103,49 @@ app.post(
         return res.status(statusCode).json(toSend);
       }
 
+      // Check if system is enabled before processing
+      if (appState.isDisabled()) {
+        logWithContext(
+          LogLevel.Warn,
+          "Webhook request rejected - system is disabled",
+          {
+            ip: req.ip,
+            body: req.body,
+          }
+        );
+        return res.status(403).json({
+          status: "error",
+          message:
+            "System is currently disabled. Please enable the system to process orders.",
+        });
+      }
+
       const { symbol, side } = req.body as WebhookPayload<
         MarketOrder | LimitOrder
       >;
       const queueId = v4();
-      await processWebhookRequest(queueId, req.body);
+
+      // Add to symbol-based queue (processes sequentially per symbol)
+      // This is non-blocking - returns immediately
+      symbolQueueCoordinator
+        .enqueueAndProcess(queueId, req.body)
+        .catch((error: unknown) => {
+          // Log errors but don't fail the response since we already returned 202
+          logWithContext(LogLevel.Error, "Error enqueueing request", {
+            queueId,
+            symbol,
+            side,
+            error: error instanceof Error ? error.message : String(error),
+            stack: error instanceof Error ? error.stack : undefined,
+          });
+        });
 
       return res.status(202).json({
         status: "success",
         message: "Order request received and will be processed",
         symbol,
         side,
+        queueId,
       });
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));

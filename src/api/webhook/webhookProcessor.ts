@@ -19,7 +19,6 @@ import {
   RequestQueueStatus,
   updateQueueItemStatus,
 } from "../../services/requestsQueue/requestsQueue";
-import { appState } from "../../services/appState/appState";
 import { v4 as uuidv4 } from "uuid";
 
 function convertSideToOrderSideV5(side: string): OrderSideV5 {
@@ -44,19 +43,6 @@ export async function processWebhookRequest(
   queueId: string,
   data: WebhookPayload<MarketOrder | LimitOrder>
 ) {
-  // Check if system is enabled
-  if (appState.isDisabled()) {
-    logWithContext(
-      LogLevel.Warn,
-      "Webhook request rejected - system is disabled",
-      {
-        queueId,
-        symbol: data.symbol,
-      }
-    );
-    return;
-  }
-
   const {
     orderType,
     symbol,
@@ -158,22 +144,39 @@ export async function processWebhookRequest(
         });
 
         try {
-          // Cancel the old order
           await cancelOrderRequest(orderId, symbol);
 
-          // Get current market price
           const newPrice = await bybitWebsocketClient.getCurrentPrice(symbol);
 
           if (!newPrice) {
-            logWithContext(
-              LogLevel.Error,
-              "Failed to get current price for retry",
-              {
-                queueId,
-                requestId,
-                symbol,
-              }
-            );
+            updateQueueItemStatus(queueId, {
+              requestId,
+              status: RequestQueueStatus.Failed,
+            });
+            return;
+          }
+
+          const retryOrderParams: PlaceOrderParams = {
+            requestId: uuidv4(), // New requestId for retry
+            symbol,
+            side,
+            orderType: OrderType.Limit,
+            quantity,
+            price: newPrice,
+            stopLoss,
+            takeProfit,
+          };
+
+          // Place retry order
+          const retryOrderResult = await placeOrderRequest(retryOrderParams);
+
+          if (!retryOrderResult.success || !retryOrderResult.data?.orderId) {
+            logWithContext(LogLevel.Error, "Retry order placement failed", {
+              queueId,
+              requestId,
+              symbol,
+              result: retryOrderResult,
+            });
 
             updateQueueItemStatus(queueId, {
               requestId,
@@ -182,14 +185,47 @@ export async function processWebhookRequest(
             return;
           }
 
-          // Retry with new price - create new webhook payload with updated price
-          const retryData: WebhookPayload<LimitOrder> = {
-            ...data,
-            orderType: OrderType.Limit,
-            price: newPrice,
-          };
+          const retryOrderId = retryOrderResult.data.orderId;
 
-          await processWebhookRequest(queueId, retryData);
+          logWithContext(LogLevel.Info, "Retry order placed successfully", {
+            queueId,
+            requestId,
+            retryOrderId,
+            symbol,
+            newPrice,
+          });
+
+          // Wait for retry order to fill
+          const retryFillResult =
+            await bybitWebsocketClient.waitForOrderFill(retryOrderId);
+
+          if (retryFillResult.orderStatus === "Filled") {
+            updateQueueItemStatus(queueId, {
+              requestId,
+              status: RequestQueueStatus.Completed,
+            });
+
+            logWithContext(LogLevel.Info, "Retry order filled successfully", {
+              queueId,
+              requestId,
+              retryOrderId,
+              symbol,
+              filledPrice: retryFillResult.filledPrice,
+            });
+          } else {
+            updateQueueItemStatus(queueId, {
+              requestId,
+              status: RequestQueueStatus.Failed,
+            });
+
+            logWithContext(LogLevel.Warn, "Retry order not filled", {
+              queueId,
+              requestId,
+              retryOrderId,
+              symbol,
+              orderStatus: retryFillResult.orderStatus,
+            });
+          }
         } catch (retryError) {
           logWithContext(LogLevel.Error, "Error during order retry", {
             queueId,
