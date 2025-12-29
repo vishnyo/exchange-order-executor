@@ -54,6 +54,10 @@ export function getSwaggerDefinition() {
         name: "Webhook",
         description: "TradingView webhook endpoints for trade execution",
       },
+      {
+        name: "AppState",
+        description: "Application state management endpoints",
+      },
     ],
     components: {
       schemas: {
@@ -268,6 +272,24 @@ export function getSwaggerDefinition() {
             error: {
               type: "string",
               example: "Invalid action",
+            },
+          },
+        },
+        AppStateResponse: {
+          type: "object",
+          properties: {
+            success: {
+              type: "boolean",
+              example: true,
+            },
+            state: {
+              type: "string",
+              enum: ["enabled", "disabled"],
+              example: "enabled",
+            },
+            message: {
+              type: "string",
+              example: "System enabled",
             },
           },
         },

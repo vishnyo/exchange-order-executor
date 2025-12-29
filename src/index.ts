@@ -21,6 +21,7 @@ import {
   DEFAULT_PORT,
 } from "./constants";
 import { processWebhookRequest } from "./api/webhook/webhookProcessor";
+import { appState } from "./services/appState/appState";
 import { v4 } from "uuid";
 
 loadEnvironment();
@@ -128,6 +129,24 @@ app.post(
     }
   }
 );
+
+app.post("/api/state/enable", (req: Request, res: Response) => {
+  appState.enable();
+  return res.json({
+    success: true,
+    state: appState.getState(),
+    message: "System enabled",
+  });
+});
+
+app.post("/api/state/disable", (req: Request, res: Response) => {
+  appState.disable();
+  return res.json({
+    success: true,
+    state: appState.getState(),
+    message: "System disabled",
+  });
+});
 
 // Start server
 app.listen(PORT, () => {
