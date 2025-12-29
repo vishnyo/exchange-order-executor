@@ -13,9 +13,11 @@ export async function placeOrderRequest(
 
     const result = await bybitWebsocketClient.submitOrder(params);
 
-    logWithContext(LogLevel.Info, "Order placed", {
-      params,
-    });
+    if (result.success) {
+      logWithContext(LogLevel.Info, "Order placed", {
+        params,
+      });
+    }
 
     return result;
   } catch (error) {
