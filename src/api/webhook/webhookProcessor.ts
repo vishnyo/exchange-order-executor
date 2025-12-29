@@ -14,7 +14,6 @@ import {
 } from "../../types";
 import { truncateString } from "../../utils/utils";
 import { bybitWebsocketClient } from "../..";
-import { v4 as uuidv4 } from "uuid";
 
 function convertSideToOrderSideV5(side: string): OrderSideV5 {
   return side.toLowerCase() === "buy" ? "Buy" : "Sell";
@@ -26,7 +25,6 @@ function prepareDataForRequest(
   const { symbol, quantity, side, ...rest } = data;
   const symbolWithoutSuffix = symbol.replace(".P", "");
   return {
-    requestId: uuidv4(),
     symbol: symbolWithoutSuffix,
     quantity: truncateString(quantity, 2),
     side: convertSideToOrderSideV5(side),
@@ -37,32 +35,13 @@ function prepareDataForRequest(
 export async function processWebhookRequest(
   data: WebhookPayload<MarketOrder | LimitOrder>
 ) {
-  const {
-    orderType,
-    symbol,
-    side,
-    quantity,
-    price,
-    stopLoss,
-    takeProfit,
-    requestId,
-  } = prepareDataForRequest(data);
-
-  const orderParams: PlaceOrderParams = {
-    requestId,
-    symbol,
-    side,
-    orderType,
-    quantity,
-    price,
-    stopLoss,
-    takeProfit,
-  };
+  const orderParams = prepareDataForRequest(data);
 
   // Place order
   const placeOrderResult = await placeOrderRequest(orderParams);
 
   if (!placeOrderResult.success || !placeOrderResult.data?.orderId) {
+    // Not enough equity to place order
     return;
   }
 
@@ -75,9 +54,8 @@ export async function processWebhookRequest(
 
     if (orderFillResult.orderStatus === "Filled") {
       logWithContext(LogLevel.Info, "Order filled successfully", {
-        requestId,
         orderId,
-        symbol,
+        symbol: orderParams.symbol,
         filledPrice: orderFillResult.filledPrice,
       });
     } else if (
@@ -85,9 +63,8 @@ export async function processWebhookRequest(
       orderFillResult.orderStatus === "Rejected"
     ) {
       logWithContext(LogLevel.Warn, "Order cancelled or rejected", {
-        requestId,
         orderId,
-        symbol,
+        symbol: orderParams.symbol,
         orderStatus: orderFillResult.orderStatus,
       });
     }
@@ -96,29 +73,29 @@ export async function processWebhookRequest(
       error instanceof Error && error.message.includes("Timeout");
 
     if (isTimeout) {
-      await cancelOrderRequest(orderId, symbol);
+      await cancelOrderRequest(orderId, orderParams.symbol);
 
-      const newPrice = await bybitWebsocketClient.getCurrentPrice(symbol);
+      const newPrice = await bybitWebsocketClient.getCurrentPrice(
+        orderParams.symbol
+      );
 
       if (!newPrice) {
         return;
       }
 
       const retryOrderParams: PlaceOrderParams = {
-        requestId: uuidv4(), // New requestId for retry
-        symbol,
-        side,
+        symbol: orderParams.symbol,
+        side: orderParams.side,
         orderType: OrderType.Limit,
-        quantity,
+        quantity: orderParams.quantity,
         price: newPrice,
-        stopLoss,
-        takeProfit,
+        stopLoss: orderParams.stopLoss,
+        takeProfit: orderParams.takeProfit,
       };
 
-      await processWebhookRequest({
-        ...retryOrderParams,
-        price: newPrice,
-      } as WebhookPayload<LimitOrder>);
+      await processWebhookRequest(
+        retryOrderParams as WebhookPayload<LimitOrder>
+      );
     }
   }
 }

@@ -37,7 +37,6 @@ export enum OrderStatus {
 
 // Order Types (shared)
 export interface PlaceOrderParams {
-  requestId: string;
   symbol: string;
   side: OrderSideV5;
   orderType: OrderTypeV5;

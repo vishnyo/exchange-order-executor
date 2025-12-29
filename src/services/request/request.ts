@@ -31,7 +31,7 @@ export async function placeOrderRequest(
 export async function cancelOrderRequest(
   orderId: string,
   symbol: string
-): Promise<OrderResult | undefined> {
+): Promise<OrderResult> {
   try {
     logWithContext(LogLevel.Info, "Canceling order", {
       orderId,
@@ -46,7 +46,13 @@ export async function cancelOrderRequest(
     return result;
   } catch (error) {
     logWithContext(LogLevel.Error, "Error canceling order", {
-      error,
+      orderId,
+      symbol,
+      error: error instanceof Error ? error.message : String(error),
     });
+
+    return {
+      success: false,
+    };
   }
 }

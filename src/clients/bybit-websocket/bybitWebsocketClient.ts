@@ -270,9 +270,6 @@ export class BybitWebsocketClient {
     wsKey: string;
     [key: string]: unknown;
   }): void {
-    // Parse the order update data
-    // Bybit WebSocket order updates have this structure:
-    // { wsKey: string, topic: 'order', type: 'snapshot' | 'delta', data: [...] }
     if (!response || typeof response !== "object") {
       return;
     }
