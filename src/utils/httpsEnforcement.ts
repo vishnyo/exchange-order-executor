@@ -29,7 +29,6 @@ export function enforceHttps(
     // Check if this is a health check request (from Render or internal)
     // Health checks are expected - log at Info level for monitoring (not Warn)
     const isHealthCheck =
-      req.path === "/" ||
       req.path === "/health" ||
       req.ip === "::1" ||
       req.ip === "127.0.0.1" ||
@@ -37,9 +36,9 @@ export function enforceHttps(
       req.get("User-Agent")?.includes("health");
 
     if (isHealthCheck) {
-      // Log health checks at Info level for monitoring (not warnings)
-      // This provides visibility without treating them as security issues
-      // Render should use HTTPS for health checks, but internal checks may use HTTP
+      // Render supports HTTPS health checks by default
+      // HTTP health checks are likely from internal Render infrastructure (localhost)
+      // Log at Info level for monitoring - these are expected but should ideally use HTTPS
       logWithContext(
         LogLevel.Info,
         "HTTPS enforcement: Health check request (HTTP)",
@@ -47,7 +46,7 @@ export function enforceHttps(
           ip: req.ip,
           path: req.path,
           protocol: req.protocol,
-          note: "Health check requests are expected. Consider configuring Render to use HTTPS for health checks.",
+          note: "Render supports HTTPS health checks. Configure health check path to /health in Render settings. HTTP requests may be from internal infrastructure.",
         }
       );
 
