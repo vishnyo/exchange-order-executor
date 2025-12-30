@@ -17,6 +17,14 @@ export function enforceHttps(
     return next();
   }
 
+  // Allow root path / to bypass HTTPS enforcement for Render health checks
+  // Render sends HTTP GET requests to the health check endpoint
+  // The endpoint must return 2xx/3xx status code to be considered healthy
+  // Blocking it with 403 would cause Render to think the service is unhealthy
+  if (req.path === "/") {
+    return next();
+  }
+
   // Check if request is secure (HTTPS)
   // req.secure is true when behind a proxy that sets X-Forwarded-Proto
   // req.protocol will be 'https' if secure

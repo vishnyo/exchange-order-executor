@@ -44,17 +44,26 @@ app.set("trust proxy", 3);
 
 app.use(helmet());
 
-// Root path - enforces HTTPS (no bypass for security)
-app.get("/", healthCheckHandler);
-
-// Enforce HTTPS in production
-app.use(enforceHttps);
-
 // CORS configuration - only for browser-based requests (Swagger UI, etc.)
 // Webhooks from TradingView are server-to-server, so CORS doesn't apply to them
 app.use(corsMiddleware);
 
 app.use(express.json({ limit: EXPRESS_BODY_PARSER_LIMIT }));
+
+// Rate limiter for health checks - higher limit since they're called frequently
+// Health checks should be lightweight and fast
+const healthCheckRateLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 300, // 300 requests per minute (5 per second) - generous for health checks
+  message: {
+    error: "Too many health check requests",
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: {
+    trustProxy: false,
+  },
+});
 
 const webhookRateLimiter = rateLimit({
   windowMs: RATE_LIMIT_WINDOW_MS,
@@ -71,6 +80,12 @@ const webhookRateLimiter = rateLimit({
 });
 
 setupSwagger(app);
+
+// Root path - health check endpoint
+app.get("/", healthCheckRateLimiter, healthCheckHandler);
+
+// Enforce HTTPS in production (applies to all routes after this point)
+app.use(enforceHttps);
 
 const isDemoTrading = process.env.BYBIT_DEMO_TRADING === "true";
 const isTestnet = process.env.BYBIT_TESTNET === "true";
