@@ -29,6 +29,7 @@ function sanitizeData(obj: unknown): unknown {
     "token",
     "password",
     "authorization",
+    "allowedIps",
   ];
 
   for (const [key, value] of Object.entries(obj)) {

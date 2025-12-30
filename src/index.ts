@@ -14,6 +14,7 @@ import { logger, logWithContext } from "src/services/logger/logger";
 import { loadEnvironment } from "src/utils/envLoader";
 import { setupNodeProcessHandlers } from "src/utils/nodeProcessHandlers";
 import { errorCodeToStatusCode } from "src/utils/errorCodeToStatusCode";
+import { ipFilter } from "src/utils/ipFilter";
 import {
   RATE_LIMIT_WINDOW_MS,
   RATE_LIMIT_MAX_REQUESTS,
@@ -88,6 +89,7 @@ bybitWebsocketClient.connect().catch((error: unknown) => {
 
 app.post(
   "/webhook",
+  ipFilter,
   webhookRateLimiter,
   async (req: Request, res: Response) => {
     try {
