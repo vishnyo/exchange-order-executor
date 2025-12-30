@@ -15,13 +15,19 @@ import { loadEnvironment } from "src/utils/envLoader";
 import { setupNodeProcessHandlers } from "src/utils/nodeProcessHandlers";
 import { errorCodeToStatusCode } from "src/utils/errorCodeToStatusCode";
 import { ipFilter } from "src/utils/ipFilter";
+import { enforceHttps } from "src/utils/httpsEnforcement";
+import { corsMiddleware } from "src/utils/cors";
+import { authenticateWebhook } from "src/utils/webhookAuth";
+import {
+  sanitizeResponse,
+  createErrorResponse,
+} from "src/utils/responseSanitizer";
 import {
   RATE_LIMIT_WINDOW_MS,
   RATE_LIMIT_MAX_REQUESTS,
   EXPRESS_BODY_PARSER_LIMIT,
   DEFAULT_PORT,
 } from "src/constants";
-import { appState } from "src/services/appState/appState";
 import { symbolQueueCoordinator } from "src/services/requestsQueue/symbolQueueCoordinator";
 
 loadEnvironment();
@@ -35,6 +41,13 @@ const app = express();
 app.set("trust proxy", 3);
 
 app.use(helmet());
+
+// Enforce HTTPS in production
+app.use(enforceHttps);
+
+// CORS configuration - only for browser-based requests (Swagger UI, etc.)
+// Webhooks from TradingView are server-to-server, so CORS doesn't apply to them
+app.use(corsMiddleware);
 
 app.use(express.json({ limit: EXPRESS_BODY_PARSER_LIMIT }));
 
@@ -93,6 +106,17 @@ app.post(
   webhookRateLimiter,
   async (req: Request, res: Response) => {
     try {
+      // Authenticate webhook request using token authentication
+      const authResult = authenticateWebhook(req.body);
+
+      if (!authResult.authenticated) {
+        return res.status(401).json({
+          status: "error",
+          message: "Authentication failed",
+        });
+      }
+
+      // Validate webhook payload structure
       const validationResult = validateWebhook(req);
       if (!validationResult.valid) {
         const errorMessage = getErrorMessage(
@@ -102,7 +126,6 @@ app.post(
         const toSend = {
           errorMessage,
           webhookValidationError: validationResult.webhookValidationError,
-          ip: req.ip,
         };
 
         logWithContext(LogLevel.Error, "Webhook validation failed", toSend);
@@ -111,24 +134,7 @@ app.post(
           validationResult.webhookValidationError
         );
 
-        return res.status(statusCode).json(toSend);
-      }
-
-      // Check if system is enabled before processing
-      if (appState.isDisabled()) {
-        logWithContext(
-          LogLevel.Warn,
-          "Webhook request rejected - system is disabled",
-          {
-            ip: req.ip,
-            body: req.body,
-          }
-        );
-        return res.status(403).json({
-          status: "error",
-          message:
-            "System is currently disabled. Please enable the system to process orders.",
-        });
+        return res.status(statusCode).json(sanitizeResponse(toSend));
       }
 
       const { symbol, side } = req.body as WebhookPayload<
@@ -160,31 +166,11 @@ app.post(
         stack: err instanceof Error ? err.stack : undefined,
         ip: req.ip,
       });
-      return res.status(500).json({
-        status: "error",
-        message: err.message || "Internal server error",
-      });
+
+      return res.status(500).json(createErrorResponse(error));
     }
   }
 );
-
-app.post("/api/state/enable", (req: Request, res: Response) => {
-  appState.enable();
-  return res.json({
-    success: true,
-    state: appState.getState(),
-    message: "System enabled",
-  });
-});
-
-app.post("/api/state/disable", (req: Request, res: Response) => {
-  appState.disable();
-  return res.json({
-    success: true,
-    state: appState.getState(),
-    message: "System disabled",
-  });
-});
 
 app.listen(PORT, () => {
   const serverUrl =

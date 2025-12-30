@@ -39,12 +39,21 @@ function ipMatches(ip: string, allowedIp: string): boolean {
  * IP filtering middleware
  * Allows requests only from IPs specified in ALLOWED_IPS environment variable
  * If ALLOWED_IPS is not set, all IPs are allowed (disabled filtering)
+ * IP filtering is automatically disabled for demo and testnet environments
  */
 export function ipFilter(
   req: Request,
   res: Response,
   next: NextFunction
 ): void {
+  // Skip IP filtering for demo and testnet environments
+  const isDemoTrading = process.env.BYBIT_DEMO_TRADING === "true";
+  const isTestnet = process.env.BYBIT_TESTNET === "true";
+  
+  if (isDemoTrading || isTestnet) {
+    return next();
+  }
+
   const allowedIps = process.env.ALLOWED_IPS;
 
   // If no IP filtering is configured, allow all

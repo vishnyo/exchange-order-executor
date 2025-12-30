@@ -1,0 +1,55 @@
+import { Request, Response, NextFunction } from "express";
+import { isProduction } from "src/utils/env";
+
+/**
+ * Get allowed origins from environment variable
+ * Production: requires explicit configuration (empty array if not set)
+ * Development: allows all origins for convenience
+ */
+function getAllowedOrigins(): string[] {
+  if (process.env.ALLOWED_ORIGINS) {
+    return process.env.ALLOWED_ORIGINS.split(",").map((origin) =>
+      origin.trim()
+    );
+  }
+
+  // Production: require explicit configuration (more secure)
+  if (isProduction()) {
+    return [];
+  }
+
+  // Development: allow all for convenience
+  return ["*"];
+}
+
+/**
+ * CORS middleware - only for browser-based requests (Swagger UI, etc.)
+ * Webhooks from TradingView are server-to-server, so CORS doesn't apply to them
+ */
+export function corsMiddleware(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): void {
+  const origin = req.headers.origin;
+  const allowedOrigins = getAllowedOrigins();
+
+  // Only set CORS headers if there's an origin (browser request)
+  if (origin) {
+    if (allowedOrigins.includes("*") || allowedOrigins.includes(origin)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+      res.setHeader("Access-Control-Max-Age", "86400"); // 24 hours
+    }
+  }
+
+  // Handle preflight requests
+  if (req.method === "OPTIONS") {
+    res.sendStatus(204);
+    return;
+  }
+
+  next();
+}
+

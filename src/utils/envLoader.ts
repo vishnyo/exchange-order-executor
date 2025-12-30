@@ -2,6 +2,7 @@ import dotenv from "dotenv";
 import { resolve } from "path";
 import { logWithContext } from "src/services/logger/logger";
 import { LogLevel, TradingMode } from "src/types";
+import { isProduction } from "src/utils/env";
 
 export function loadEnvironment(): void {
   let envFile: string | null = null;
@@ -30,11 +31,7 @@ export function loadEnvironment(): void {
 
     if (envLoaded.error) {
       // Only warn in development, exit in production
-      const isProduction =
-        process.env.NODE_ENV === "production" ||
-        process.argv.includes("--prod");
-
-      if (isProduction) {
+      if (isProduction()) {
         logWithContext(
           LogLevel.Error,
           `Error: Could not load ${envFile}: ${envLoaded.error.message}`
@@ -58,17 +55,14 @@ export function loadEnvironment(): void {
   }
 
   const isDemoTrading = process.env.BYBIT_DEMO_TRADING === "true";
-  const isProduction =
-    process.env.NODE_ENV === "production" || process.argv.includes("--prod");
-
   // Determine mode: if no explicit production flag and not demo trading, default to demo for safety
   const mode =
-    isDemoTrading || (!isProduction && !process.env.BYBIT_DEMO_TRADING)
+    isDemoTrading || (!isProduction() && !process.env.BYBIT_DEMO_TRADING)
       ? TradingMode.Demo
       : TradingMode.Production;
 
   if (!isDemoTrading && !process.env.WEBHOOK_SECRET) {
-    if (isProduction) {
+    if (isProduction()) {
       logWithContext(
         LogLevel.Error,
         `Production environment detected, WEBHOOK_SECRET is not set!`

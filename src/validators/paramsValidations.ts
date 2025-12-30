@@ -12,9 +12,6 @@ import { loadEnvironment } from "src/utils/envLoader";
 
 loadEnvironment();
 
-const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || "";
-const isDemoTrading = process.env.BYBIT_DEMO_TRADING === "true";
-
 export enum WebhookValidationError {
   NO_DATA = "NO_DATA",
   INVALID_SECRET = "INVALID_SECRET",
@@ -31,11 +28,6 @@ export interface WebhookValidationResult {
   webhookValidationError?: WebhookValidationError;
 }
 
-/**
- * Get error message from webhook validation error
- * @param webhookValidationError - Webhook validation error
- * @returns Error message string
- */
 export function getErrorMessage(
   webhookValidationError: WebhookValidationError
 ): string {
@@ -54,6 +46,9 @@ export function getErrorMessage(
   return errorMessages[webhookValidationError] || "Validation error";
 }
 
+/**
+ * Validate webhook payload structure (data validation only)
+ */
 export function validateWebhook(req: Request): WebhookValidationResult {
   const data = req.body as WebhookPayload<MarketOrder | LimitOrder>;
 
@@ -64,15 +59,7 @@ export function validateWebhook(req: Request): WebhookValidationResult {
     };
   }
 
-  if (!isDemoTrading) {
-    const bodyToken = data?.webhookToken;
-    if (!bodyToken || bodyToken !== WEBHOOK_SECRET) {
-      return {
-        valid: false,
-        webhookValidationError: WebhookValidationError.INVALID_SECRET,
-      };
-    }
-  }
+  // This function only validates the payload structure
 
   const actionValidation = validateSide(data?.side);
   if (!actionValidation.valid) {

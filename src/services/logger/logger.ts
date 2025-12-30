@@ -90,6 +90,13 @@ export function logWithContext(
   message: string,
   meta?: Record<string, unknown>
 ): void {
-  const sanitizedMeta = meta ? sanitizeData(meta) : undefined;
+  if (!meta) {
+    logger[level](message);
+    return;
+  }
+
+  // Sanitize sensitive data (secrets, tokens, etc.)
+  const sanitizedMeta = sanitizeData(meta);
+
   logger[level](message, sanitizedMeta);
 }
