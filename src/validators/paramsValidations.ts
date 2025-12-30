@@ -8,9 +8,6 @@ import {
   validateOrderType,
 } from "src/validators/fieldValidations";
 import { OrderType } from "src/types";
-import { loadEnvironment } from "src/utils/envLoader";
-
-loadEnvironment();
 
 export enum WebhookValidationError {
   NO_DATA = "NO_DATA",
