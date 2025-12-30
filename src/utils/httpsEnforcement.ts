@@ -17,12 +17,27 @@ export function enforceHttps(
     return next();
   }
 
-  // Allow /health endpoint to bypass HTTPS enforcement
+  // Allow health check endpoints to bypass HTTPS enforcement
   // According to Render docs: Render sends HTTP GET requests to health check endpoint
   // The endpoint must return 2xx/3xx status code to be considered healthy
   // Blocking it with 403 would cause Render to think the service is unhealthy
-  if (req.path === "/health") {
-    logWithContext(LogLevel.Info, "Health check request");
+  // Render may use either "/" (root) or "/health" depending on configuration
+  if (req.path === "/") {
+    // Only log if it's actually a health check (GET request, localhost IP, or Render user agent)
+    const isLikelyHealthCheck =
+      req.method === "GET" &&
+      (req.ip === "::1" ||
+        req.ip === "127.0.0.1" ||
+        req.get("User-Agent")?.includes("Render") ||
+        req.get("User-Agent")?.includes("health"));
+
+    if (isLikelyHealthCheck) {
+      logWithContext(LogLevel.Info, "Health check request", {
+        path: req.path,
+        ip: req.ip,
+      });
+    }
+
     return next();
   }
 

@@ -43,7 +43,8 @@ app.set("trust proxy", 3);
 
 app.use(helmet());
 
-// Health check endpoint (bypasses HTTPS enforcement for Render health checks)
+// Health check endpoints (bypasses HTTPS enforcement for Render health checks)
+// Render may check either "/" or "/health" depending on configuration
 // This should be before HTTPS enforcement middleware
 app.get("/health", (req: Request, res: Response) => {
   res.status(200).json({
@@ -51,6 +52,31 @@ app.get("/health", (req: Request, res: Response) => {
     service: "tradingview-bybit-bot",
     timestamp: new Date().toISOString(),
   });
+});
+
+// Root path handler for Render health checks (when health check path is not configured)
+app.get("/", (req: Request, res: Response) => {
+  // Check if this is likely a health check (from localhost or Render)
+  const isHealthCheck =
+    req.ip === "::1" ||
+    req.ip === "127.0.0.1" ||
+    req.get("User-Agent")?.includes("Render") ||
+    req.get("User-Agent")?.includes("health");
+
+  if (isHealthCheck) {
+    // Return health check response
+    res.status(200).json({
+      status: "ok",
+      service: "tradingview-bybit-bot",
+      timestamp: new Date().toISOString(),
+    });
+  } else {
+    // For other requests to root, return 404 (or redirect to API docs if enabled)
+    res.status(404).json({
+      status: "error",
+      message: "Not found",
+    });
+  }
 });
 
 // Enforce HTTPS in production
