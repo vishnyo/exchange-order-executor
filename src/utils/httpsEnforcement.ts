@@ -22,6 +22,7 @@ export function enforceHttps(
   // The endpoint must return 2xx/3xx status code to be considered healthy
   // Blocking it with 403 would cause Render to think the service is unhealthy
   if (req.path === "/health") {
+    logWithContext(LogLevel.Info, "Health check request");
     return next();
   }
 
