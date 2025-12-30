@@ -18,6 +18,7 @@ import { ipFilter } from "src/utils/ipFilter";
 import { enforceHttps } from "src/utils/httpsEnforcement";
 import { corsMiddleware } from "src/utils/cors";
 import { authenticateWebhook } from "src/utils/webhookAuth";
+import { isProduction } from "src/utils/env";
 import {
   sanitizeResponse,
   createErrorResponse,
@@ -178,11 +179,17 @@ app.listen(PORT, () => {
     process.env.SERVER_URL ||
     `http://localhost:${PORT}`;
 
+  // Check if Swagger is disabled (hidden by default in production unless ALLOWED_ORIGINS is set)
+  const swaggerDisabled =
+    isProduction() &&
+    (process.env.ALLOWED_ORIGINS === undefined ||
+      process.env.ALLOWED_ORIGINS.trim() === "");
+
   logger.info("TradingView-Bybit Bot started", {
     port: PORT,
     mode: isDemoTrading ? TradingMode.Demo : TradingMode.Production,
     webhookEndpoint: `${serverUrl}/webhook`,
-    swaggerUI: `${serverUrl}/api-docs`,
+    ...(swaggerDisabled ? {} : { swaggerUI: `${serverUrl}/api-docs` }),
     hasWebhookSecret: !!process.env.WEBHOOK_SECRET,
   });
 });

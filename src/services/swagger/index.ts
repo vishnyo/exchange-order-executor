@@ -5,40 +5,50 @@ import { TradingMode } from "src/types";
 import { isProduction } from "src/utils/env";
 
 /**
- * Check if Swagger should be disabled based on ALLOWED_ORIGINS
+ * Check if Swagger should be disabled
+ * In production: Swagger is hidden by default, only enabled if ALLOWED_ORIGINS is set and not empty
+ * In development: Swagger is always enabled for convenience
  */
 function isSwaggerDisabled(): boolean {
-  const allowedOriginsEnv = process.env.ALLOWED_ORIGINS;
-  
-  // If explicitly set to empty string in production, disable Swagger
-  if (isProduction() && allowedOriginsEnv !== undefined) {
-    if (allowedOriginsEnv.trim() === "") {
-      return true;
+  // In production: Swagger is hidden by default
+  if (isProduction()) {
+    const allowedOriginsEnv = process.env.ALLOWED_ORIGINS;
+    
+    // Only enable if ALLOWED_ORIGINS is explicitly set and not empty
+    if (allowedOriginsEnv === undefined || allowedOriginsEnv.trim() === "") {
+      return true; // Hidden by default in production
     }
+    
+    // Enabled if ALLOWED_ORIGINS has a value
+    return false;
   }
   
+  // In development: always enabled for convenience
   return false;
 }
 
 export function setupSwagger(app: Express): void {
   // Check if Swagger should be disabled
   if (isSwaggerDisabled()) {
-    // Block all Swagger endpoints
+    // Hide Swagger endpoints (return 404 to make it less obvious)
     app.get("/api-docs.json", (req: Request, res: Response) => {
-      res.status(403).json({
+      res.status(404).json({
         status: "error",
-        message: "Swagger UI is disabled. Set ALLOWED_ORIGINS to enable it.",
+        message: "Not found",
       });
     });
 
     app.use("/api-docs", (req: Request, res: Response) => {
-      res.status(403).json({
+      res.status(404).json({
         status: "error",
-        message: "Swagger UI is disabled. Set ALLOWED_ORIGINS to enable it.",
+        message: "Not found",
       });
     });
 
-    console.log("Swagger UI is disabled (ALLOWED_ORIGINS is empty)");
+    // Don't log in production to keep it hidden
+    if (!isProduction()) {
+      console.log("Swagger UI is disabled");
+    }
     return;
   }
 
