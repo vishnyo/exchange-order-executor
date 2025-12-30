@@ -7,10 +7,15 @@ import { isProduction } from "src/utils/env";
  * Development: allows all origins for convenience
  */
 function getAllowedOrigins(): string[] {
-  if (process.env.ALLOWED_ORIGINS) {
-    return process.env.ALLOWED_ORIGINS.split(",").map((origin) =>
-      origin.trim()
-    );
+  const allowedOriginsEnv = process.env.ALLOWED_ORIGINS;
+
+  // If explicitly set (even if empty string), use it
+  if (allowedOriginsEnv !== undefined) {
+    // Handle empty string - treat as no origins allowed
+    if (allowedOriginsEnv.trim() === "") {
+      return [];
+    }
+    return allowedOriginsEnv.split(",").map((origin) => origin.trim());
   }
 
   // Production: require explicit configuration (more secure)
@@ -52,4 +57,3 @@ export function corsMiddleware(
 
   next();
 }
-
