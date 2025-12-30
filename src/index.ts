@@ -43,6 +43,16 @@ app.set("trust proxy", 3);
 
 app.use(helmet());
 
+// Health check endpoint (bypasses HTTPS enforcement for Render health checks)
+// This should be before HTTPS enforcement middleware
+app.get("/health", (req: Request, res: Response) => {
+  res.status(200).json({
+    status: "ok",
+    service: "tradingview-bybit-bot",
+    timestamp: new Date().toISOString(),
+  });
+});
+
 // Enforce HTTPS in production
 app.use(enforceHttps);
 

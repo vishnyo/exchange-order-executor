@@ -12,9 +12,8 @@ export function enforceHttps(
   res: Response,
   next: NextFunction
 ): void {
-
   // Skip HTTPS enforcement in development/demo/testnet
-  if (!isProduction) {
+  if (!isProduction()) {
     return next();
   }
 
@@ -27,6 +26,39 @@ export function enforceHttps(
     req.get("X-Forwarded-Proto") === "https";
 
   if (!isSecure) {
+    // Check if this is a health check request (from Render or internal)
+    // Health checks are expected - log at Info level for monitoring (not Warn)
+    const isHealthCheck =
+      req.path === "/" ||
+      req.path === "/health" ||
+      req.ip === "::1" ||
+      req.ip === "127.0.0.1" ||
+      req.get("User-Agent")?.includes("Render") ||
+      req.get("User-Agent")?.includes("health");
+
+    if (isHealthCheck) {
+      // Log health checks at Info level for monitoring (not warnings)
+      // This provides visibility without treating them as security issues
+      // Render should use HTTPS for health checks, but internal checks may use HTTP
+      logWithContext(
+        LogLevel.Info,
+        "HTTPS enforcement: Health check request (HTTP)",
+        {
+          ip: req.ip,
+          path: req.path,
+          protocol: req.protocol,
+          note: "Health check requests are expected. Consider configuring Render to use HTTPS for health checks.",
+        }
+      );
+
+      res.status(403).json({
+        status: "error",
+        message: "HTTPS is required. Please use a secure connection.",
+      });
+      return;
+    }
+
+    // Log other HTTP requests as warnings (potential security issue)
     logWithContext(LogLevel.Warn, "HTTPS enforcement: HTTP request rejected", {
       ip: req.ip,
       path: req.path,
@@ -43,4 +75,3 @@ export function enforceHttps(
 
   next();
 }
-
