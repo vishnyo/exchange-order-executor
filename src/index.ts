@@ -6,7 +6,7 @@ import {
   validateWebhook,
   getErrorMessage,
 } from "src/validators/paramsValidations";
-import type { WebhookPayload, MarketOrder, LimitOrder } from "src/types";
+import type { WebhookPayload, Order, MarketOrder, LimitOrder } from "src/types";
 import { TradingMode } from "src/types";
 import { LogLevel } from "src/services/logger/logger.types";
 import { setupSwagger } from "src/services/swagger";
@@ -126,8 +126,9 @@ app.post(
   webhookRateLimiter,
   async (req: Request, res: Response) => {
     try {
-      // Authenticate webhook request using token authentication
-      const authResult = authenticateWebhook(req.body);
+      const body = req.body as WebhookPayload;
+
+      const authResult = authenticateWebhook(body);
 
       if (!authResult.authenticated) {
         return res.status(401).json({
@@ -136,48 +137,58 @@ app.post(
         });
       }
 
-      // Validate webhook payload structure
-      const validationResult = validateWebhook(req);
-      if (!validationResult.valid) {
-        const errorMessage = getErrorMessage(
-          validationResult.webhookValidationError!
-        );
+      const { orders } = body;
 
-        const toSend = {
-          errorMessage,
-          webhookValidationError: validationResult.webhookValidationError,
-        };
+      for (let i = 0; i < orders.length; i++) {
+        const order = orders[i];
 
-        logWithContext(LogLevel.Error, "Webhook validation failed", toSend);
+        // Create a mock request object for validation
+        const mockReq = {
+          ...req,
+          body: order,
+        } as Request;
 
-        const statusCode = errorCodeToStatusCode(
-          validationResult.webhookValidationError
-        );
+        const validationResult = validateWebhook(mockReq);
+        if (!validationResult.valid) {
+          const errorMessage = getErrorMessage(
+            validationResult.webhookValidationError!
+          );
 
-        return res.status(statusCode).json(sanitizeResponse(toSend));
+          const toSend = {
+            errorMessage,
+            webhookValidationError: validationResult.webhookValidationError,
+          };
+
+          logWithContext(LogLevel.Error, "Webhook validation failed", toSend);
+
+          const statusCode = errorCodeToStatusCode(
+            validationResult.webhookValidationError
+          );
+
+          return res.status(statusCode).json(sanitizeResponse(toSend));
+        }
       }
 
-      const { symbol, side } = req.body as WebhookPayload<
-        MarketOrder | LimitOrder
-      >;
+      // Queue all orders sequentially (one after another)
+      // The queue system will process them in order per symbol
+      for (const order of orders) {
+        const orderData = order as Order<MarketOrder | LimitOrder>;
 
-      // Queue request (processes one after another per symbol)
-      // This is non-blocking - returns immediately
-      symbolQueueCoordinator.queue(req.body).catch((error: unknown) => {
-        // Log errors but don't fail the response since we already returned 202
-        logWithContext(LogLevel.Error, "Error queueing request", {
-          symbol,
-          side,
-          error: error instanceof Error ? error.message : String(error),
-          stack: error instanceof Error ? error.stack : undefined,
+        // Queue each order - they will be processed sequentially
+        symbolQueueCoordinator.queue(orderData).catch((error: unknown) => {
+          // Log errors but don't fail the response since we already returned 202
+          logWithContext(LogLevel.Error, "Error queueing request", {
+            symbol: orderData.symbol,
+            side: orderData.side,
+            error: error instanceof Error ? error.message : String(error),
+            stack: error instanceof Error ? error.stack : undefined,
+          });
         });
-      });
+      }
 
       return res.status(202).json({
         status: "success",
-        message: "Order request received and will be processed",
-        symbol,
-        side,
+        message: `${orders.length} order request(s) received and will be processed sequentially`,
       });
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));

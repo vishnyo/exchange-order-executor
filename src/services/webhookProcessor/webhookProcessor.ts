@@ -5,7 +5,7 @@ import {
   placeOrderRequest,
 } from "src/services/request/request";
 import {
-  WebhookPayload,
+  Order,
   LogLevel,
   MarketOrder,
   LimitOrder,
@@ -20,7 +20,7 @@ function convertSideToOrderSideV5(side: string): OrderSideV5 {
 }
 
 function prepareDataForRequest(
-  data: WebhookPayload<MarketOrder | LimitOrder>
+  data: Order<MarketOrder | LimitOrder>
 ): PlaceOrderParams {
   const { symbol, quantity, side, ...rest } = data;
   const symbolWithoutSuffix = symbol.replace(".P", "");
@@ -33,7 +33,7 @@ function prepareDataForRequest(
 }
 
 export async function processWebhookRequest(
-  data: WebhookPayload<MarketOrder | LimitOrder>
+  data: Order<MarketOrder | LimitOrder>
 ) {
   const orderParams = prepareDataForRequest(data);
 
@@ -94,7 +94,7 @@ export async function processWebhookRequest(
       };
 
       await processWebhookRequest(
-        retryOrderParams as WebhookPayload<LimitOrder>
+        retryOrderParams as Order<LimitOrder>
       );
     }
   }

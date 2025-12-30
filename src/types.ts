@@ -114,10 +114,18 @@ export interface LimitOrder {
   takeProfit?: string;
 }
 
-export type WebhookPayload<T extends MarketOrder | LimitOrder> = T & {
+export type Order<T extends MarketOrder | LimitOrder> = T & {
   quantity: string;
   symbol: string; // "BTCUSDT.P", "ETHUSDT.P"
-  webhookToken?: string;
 };
+
+/**
+ * Webhook request body format
+ * Contains authentication token at root level and array of orders
+ */
+export interface WebhookPayload {
+  webhookToken: string;
+  orders: Order<MarketOrder | LimitOrder>[];
+}
 
 export { LogLevel } from "src/services/logger/logger.types";

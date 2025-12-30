@@ -1,5 +1,5 @@
 import { Request } from "express";
-import type { WebhookPayload, MarketOrder, LimitOrder } from "src/types";
+import type { Order, MarketOrder, LimitOrder } from "src/types";
 import {
   validateSide,
   validateSymbol,
@@ -47,7 +47,7 @@ export function getErrorMessage(
  * Validate webhook payload structure (data validation only)
  */
 export function validateWebhook(req: Request): WebhookValidationResult {
-  const data = req.body as WebhookPayload<MarketOrder | LimitOrder>;
+  const data = req.body as Order<MarketOrder | LimitOrder>;
 
   if (!data) {
     return {
