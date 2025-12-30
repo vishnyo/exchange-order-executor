@@ -195,7 +195,10 @@ export class BybitWebsocketClient {
           req_id?: string;
           success?: boolean;
           ret_msg?: string;
+          retMsg?: string;
+          retCode?: number;
           op?: string;
+          isWSAPIResponse?: boolean;
         };
 
         // Check if this is an authentication error
@@ -205,7 +208,10 @@ export class BybitWebsocketClient {
             "WebSocket authentication failed - check API credentials and demo/production mismatch",
             {
               wsKey: exceptionData.wsKey,
-              error: exceptionData.ret_msg || "Authentication failed",
+              error:
+                exceptionData.ret_msg ||
+                exceptionData.retMsg ||
+                "Authentication failed",
               demoTrading: this.demoTrading,
               troubleshooting: {
                 message:
@@ -222,7 +228,33 @@ export class BybitWebsocketClient {
           return;
         }
 
-        logWithContext(LogLevel.Error, "WebSocket exception", {
+        // Check if this is an API response error (business logic error, not connection error)
+        // API responses have retCode, op, and isWSAPIResponse fields
+        // These are NOT connection errors and should NOT trigger reconnection
+        if (
+          exceptionData.isWSAPIResponse === true ||
+          (exceptionData.retCode !== undefined &&
+            exceptionData.op !== undefined &&
+            exceptionData.op !== "auth")
+        ) {
+          // This is an API error (e.g., invalid order parameters), not a connection error
+          // Log it but don't reconnect - the connection is fine
+          logWithContext(
+            LogLevel.Error,
+            "WebSocket API error (not a connection issue)",
+            {
+              wsKey: response.wsKey,
+              retCode: exceptionData.retCode,
+              retMsg: exceptionData.retMsg || exceptionData.ret_msg,
+              op: exceptionData.op,
+              note: "This is a business logic error, not a connection error. No reconnection needed.",
+            }
+          );
+          return;
+        }
+
+        // This is a connection-related exception - reconnect
+        logWithContext(LogLevel.Error, "WebSocket connection exception", {
           wsKey: response.wsKey,
           response,
         });
