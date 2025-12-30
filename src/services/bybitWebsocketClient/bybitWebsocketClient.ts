@@ -190,76 +190,7 @@ export class BybitWebsocketClient {
     this.wsClient.on(
       "exception",
       (response: { wsKey: string; [key: string]: unknown }) => {
-        const exceptionData = response as {
-          wsKey: string;
-          req_id?: string;
-          success?: boolean;
-          ret_msg?: string;
-          retMsg?: string;
-          retCode?: number;
-          op?: string;
-          isWSAPIResponse?: boolean;
-        };
-
-        // Check if this is an authentication error
-        if (exceptionData.op === "auth" && exceptionData.success === false) {
-          logWithContext(
-            LogLevel.Error,
-            "WebSocket authentication failed - check API credentials and demo/production mismatch",
-            {
-              wsKey: exceptionData.wsKey,
-              error:
-                exceptionData.ret_msg ||
-                exceptionData.retMsg ||
-                "Authentication failed",
-              demoTrading: this.demoTrading,
-              troubleshooting: {
-                message:
-                  "Ensure your API key matches the environment (demo vs production)",
-                demoTrading: this.demoTrading
-                  ? "Using demo trading - ensure API key is from demo trading environment"
-                  : "Using production - ensure API key is from production environment",
-              },
-            }
-          );
-          // Don't retry on auth errors - they won't succeed
-          this.isConnecting = false;
-          this.isConnected = false;
-          return;
-        }
-
-        // Check if this is an API response error (business logic error, not connection error)
-        // API responses have retCode, op, and isWSAPIResponse fields
-        // These are NOT connection errors and should NOT trigger reconnection
-        if (
-          exceptionData.isWSAPIResponse === true ||
-          (exceptionData.retCode !== undefined &&
-            exceptionData.op !== undefined &&
-            exceptionData.op !== "auth")
-        ) {
-          // This is an API error (e.g., invalid order parameters), not a connection error
-          // Log it but don't reconnect - the connection is fine
-          logWithContext(
-            LogLevel.Error,
-            "WebSocket API error (not a connection issue)",
-            {
-              wsKey: response.wsKey,
-              retCode: exceptionData.retCode,
-              retMsg: exceptionData.retMsg || exceptionData.ret_msg,
-              op: exceptionData.op,
-              note: "This is a business logic error, not a connection error. No reconnection needed.",
-            }
-          );
-          return;
-        }
-
-        // This is a connection-related exception - reconnect
-        logWithContext(LogLevel.Error, "WebSocket connection exception", {
-          wsKey: response.wsKey,
-          response,
-        });
-        this.isConnected = false;
-        this.scheduleReconnect();
+        this.handleWebSocketException(response);
       }
     );
 
@@ -424,6 +355,111 @@ export class BybitWebsocketClient {
         success: false,
       };
     }
+  }
+
+  /**
+   * Handle WebSocket exceptions
+   * Distinguishes between connection errors (reconnect) and API errors (don't reconnect)
+   */
+  private handleWebSocketException(response: {
+    wsKey: string;
+    [key: string]: unknown;
+  }): void {
+    interface ExceptionData {
+      wsKey: string;
+      req_id?: string;
+      success?: boolean;
+      ret_msg?: string;
+      retMsg?: string;
+      retCode?: number;
+      op?: string;
+      isWSAPIResponse?: boolean;
+    }
+
+    const exceptionData = response as ExceptionData;
+
+    // Handle authentication errors
+    if (this.isAuthenticationError(exceptionData)) {
+      this.handleAuthenticationError(exceptionData);
+      return;
+    }
+
+    // Handle API response errors (business logic errors, not connection errors)
+    if (this.isApiResponseError(exceptionData)) {
+      return;
+    }
+
+    // Handle connection-related exceptions
+    this.handleConnectionException(response);
+  }
+
+  /**
+   * Check if exception is an authentication error
+   */
+  private isAuthenticationError(data: {
+    op?: string;
+    success?: boolean;
+  }): boolean {
+    return data.op === "auth" && data.success === false;
+  }
+
+  /**
+   * Check if exception is an API response error (business logic error)
+   */
+  private isApiResponseError(data: {
+    isWSAPIResponse?: boolean;
+    retCode?: number;
+    op?: string;
+  }): boolean {
+    return (
+      data.isWSAPIResponse === true ||
+      (data.retCode !== undefined &&
+        data.op !== undefined &&
+        data.op !== "auth")
+    );
+  }
+
+  /**
+   * Handle authentication errors - don't reconnect as they won't succeed
+   */
+  private handleAuthenticationError(data: {
+    wsKey: string;
+    ret_msg?: string;
+    retMsg?: string;
+  }): void {
+    logWithContext(
+      LogLevel.Error,
+      "WebSocket authentication failed - check API credentials and demo/production mismatch",
+      {
+        wsKey: data.wsKey,
+        error: data.ret_msg || data.retMsg || "Authentication failed",
+        demoTrading: this.demoTrading,
+        troubleshooting: {
+          message:
+            "Ensure your API key matches the environment (demo vs production)",
+          demoTrading: this.demoTrading
+            ? "Using demo trading - ensure API key is from demo trading environment"
+            : "Using production - ensure API key is from production environment",
+        },
+      }
+    );
+    this.isConnecting = false;
+    this.isConnected = false;
+  }
+
+  /**
+   * Handle connection-related exceptions - reconnect
+   */
+  private handleConnectionException(response: {
+    wsKey: string;
+    [key: string]: unknown;
+  }): void {
+    logWithContext(LogLevel.Error, "WebSocket connection exception", {
+      wsKey: response.wsKey,
+      response,
+    });
+    this.isConnected = false;
+    this.scheduleReconnect();
   }
 
   private scheduleReconnect(): void {
