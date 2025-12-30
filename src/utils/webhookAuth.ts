@@ -2,7 +2,9 @@ import { timingSafeEqual } from "crypto";
 import { logWithContext } from "src/services/logger/logger";
 import { LogLevel } from "src/services/logger/logger.types";
 
-const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || "";
+function getWebhookSecret(): string {
+  return process.env.WEBHOOK_SECRET || "";
+}
 
 /**
  * Constant-time string comparison to prevent timing attacks
@@ -35,6 +37,7 @@ export interface WebhookAuthResult {
  * Validate webhook using token authentication (webhookToken in body)
  */
 function validateTokenAuth(data: { webhookToken?: string }): boolean {
+  const WEBHOOK_SECRET = getWebhookSecret();
   if (!WEBHOOK_SECRET) {
     return false;
   }
@@ -55,7 +58,7 @@ export function authenticateWebhook(body: string | object): WebhookAuthResult {
   const isDemoTrading = process.env.BYBIT_DEMO_TRADING === "true";
 
   // In demo mode, allow requests without authentication if no secret is set
-  if (isDemoTrading && !WEBHOOK_SECRET) {
+  if (isDemoTrading && !getWebhookSecret()) {
     return {
       authenticated: true,
       method: WebhookAuthMethod.NONE,
@@ -63,7 +66,7 @@ export function authenticateWebhook(body: string | object): WebhookAuthResult {
   }
 
   // Validate token authentication
-  if (WEBHOOK_SECRET) {
+  if (getWebhookSecret()) {
     try {
       const data = typeof body === "object" ? body : JSON.parse(body as string);
       if (validateTokenAuth(data)) {
@@ -83,7 +86,7 @@ export function authenticateWebhook(body: string | object): WebhookAuthResult {
   }
 
   // Authentication failed
-  if (WEBHOOK_SECRET) {
+  if (getWebhookSecret()) {
     logWithContext(LogLevel.Error, "Missing or invalid webhookToken");
     return {
       authenticated: false,
