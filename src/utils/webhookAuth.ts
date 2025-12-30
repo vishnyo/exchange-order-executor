@@ -1,4 +1,3 @@
-import { Request } from "express";
 import { timingSafeEqual } from "crypto";
 import { logWithContext } from "src/services/logger/logger";
 import { LogLevel } from "src/services/logger/logger.types";

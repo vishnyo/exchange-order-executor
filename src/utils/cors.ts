@@ -39,14 +39,26 @@ export function corsMiddleware(
   const origin = req.headers.origin;
   const allowedOrigins = getAllowedOrigins();
 
-  // Only set CORS headers if there's an origin (browser request)
+  // If there's an origin header (cross-origin request)
   if (origin) {
-    if (allowedOrigins.includes("*") || allowedOrigins.includes(origin)) {
-      res.setHeader("Access-Control-Allow-Origin", origin);
-      res.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-      res.setHeader("Access-Control-Max-Age", "86400"); // 24 hours
+    // Check if origin is allowed
+    const isAllowed =
+      allowedOrigins.includes("*") || allowedOrigins.includes(origin);
+
+    if (!isAllowed) {
+      // Block the request if origin is not allowed
+      res.status(403).json({
+        status: "error",
+        message: "CORS policy: Origin not allowed",
+      });
+      return;
     }
+
+    // Set CORS headers for allowed origins
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Access-Control-Allow-Methods", "POST, GET, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader("Access-Control-Max-Age", "86400"); // 24 hours
   }
 
   // Handle preflight requests
