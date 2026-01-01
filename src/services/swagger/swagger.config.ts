@@ -59,171 +59,37 @@ export function getSwaggerDefinition() {
       schemas: {
         WebhookPayload: {
           type: "object",
+          description:
+            "Webhook payload format. The system will create two orders of the same side. First order uses position quantity if exists, otherwise calculates from available balance. Second order is placed after first order fills, using available balance.",
           properties: {
-            action: {
-              type: "string",
-              enum: ["Buy", "Sell", "close"],
-              description:
-                "Trading action to execute: 'Buy' or 'Sell' for orders, 'close' to close position (or use 'side' for TradingView format)",
-              example: "Buy",
-            },
-            symbol: {
-              type: "string",
-              description: "Trading pair symbol (e.g., BTCUSDT, ETHUSDT)",
-              example: "BTCUSDT",
-            },
-            quantity: {
-              type: "number",
-              description: "Order quantity",
-              example: 0.001,
-            },
-            orderType: {
-              type: "string",
-              enum: ["Market", "Limit"],
-              description:
-                "Order type (select from dropdown). If 'price' is provided, defaults to Limit",
-              default: "Market",
-              example: "Market",
-            },
-            price: {
-              type: "number",
-              description:
-                "Limit price (if provided, order type becomes Limit)",
-              example: 50000,
-            },
-            stopLoss: {
-              type: "number",
-              description: "Stop loss price (optional)",
-              example: 49000,
-            },
-            takeProfit: {
-              type: "number",
-              description: "Take profit price (optional)",
-              example: 51000,
-            },
             webhookToken: {
               type: "string",
               description:
                 "Webhook authentication token (required if WEBHOOK_SECRET is set in environment). Include this in your TradingView webhook payload for security.",
               example: "your_webhook_secret_here",
             },
-            // TradingView placeholders (all optional, automatically parsed from TradingView alerts)
-            // Reference: https://www.tradingview.com/support/solutions/43000531021-how-to-use-a-variable-value-in-alert/
-            ticker: {
+            symbol: {
               type: "string",
-              description: "{{ticker}} - Ticker symbol from TradingView alert",
+              description:
+                "Trading pair symbol (e.g., BTCUSDT, ETHUSDT). The system will automatically add .P suffix if not present. Default: BTCUSDT.P",
               example: "BTCUSDT",
+              default: "BTCUSDT.P",
             },
-            exchange: {
+            side: {
+              type: "string",
+              enum: ["Buy", "Sell"],
+              description:
+                "Order side: 'Buy' or 'Sell' (capitalized). Two orders of this side will be created.",
+              example: "Buy",
+            },
+            price: {
               type: "string",
               description:
-                "{{exchange}} - Exchange name from TradingView alert",
-              example: "BYBIT",
-            },
-            close: {
-              type: "number",
-              description: "{{close}} - Close price from TradingView alert",
-              example: 50000,
-            },
-            open: {
-              type: "number",
-              description: "{{open}} - Open price from TradingView alert",
-              example: 49900,
-            },
-            high: {
-              type: "number",
-              description: "{{high}} - High price from TradingView alert",
-              example: 50100,
-            },
-            low: {
-              type: "number",
-              description: "{{low}} - Low price from TradingView alert",
-              example: 49800,
-            },
-            volume: {
-              type: "number",
-              description: "{{volume}} - Volume from TradingView alert",
-              example: 1234.56,
-            },
-            time: {
-              type: "string",
-              description: "{{time}} - Bar time in UTC (yyyy-MM-ddTHH:mm:ssZ)",
-              example: "2024-01-15T10:30:00Z",
-            },
-            timenow: {
-              type: "string",
-              description:
-                "{{timenow}} - Alert fire time in UTC (yyyy-MM-ddTHH:mm:ssZ)",
-              example: "2024-01-15T10:30:00Z",
-            },
-            interval: {
-              type: "string",
-              description: "{{interval}} - Chart timeframe/resolution",
-              example: "15",
-            },
-            "syminfo.currency": {
-              type: "string",
-              description: "{{syminfo.currency}} - Currency code",
-              example: "USD",
-            },
-            "syminfo.basecurrency": {
-              type: "string",
-              description:
-                "{{syminfo.basecurrency}} - Base currency for currency pairs",
-              example: "BTC",
-            },
-            // Strategy placeholders (only available in strategy alerts)
-            "strategy.order.action": {
-              type: "string",
-              description:
-                "{{strategy.order.action}} - Order action ('buy' or 'sell')",
-              example: "buy",
-            },
-            "strategy.order.contracts": {
-              type: "string",
-              description: "{{strategy.order.contracts}} - Number of contracts",
-              example: "0.001",
-            },
-            "strategy.order.price": {
-              type: "number",
-              description: "{{strategy.order.price}} - Execution price",
-              example: 50000,
-            },
-            "strategy.position_size": {
-              type: "number",
-              description: "{{strategy.position_size}} - Current position size",
-              example: 0.1,
-            },
-            limit_order_retry: {
-              type: "object",
-              description:
-                "Limit order retry configuration (only applies to Limit orders). If order is not filled after delay, it will be cancelled and replaced with a new order at current market price + percentage offset.",
-              properties: {
-                enabled: {
-                  type: "boolean",
-                  description:
-                    "Enable limit order retry logic (default: true for Limit orders)",
-                  example: true,
-                  default: true,
-                },
-                check_delay_ms: {
-                  type: "number",
-                  description:
-                    "Delay in milliseconds before checking if order was filled (default: 5000ms)",
-                  example: 5000,
-                  default: 5000,
-                },
-                price_offset: {
-                  type: "number",
-                  description:
-                    "Price offset as percentage (e.g., 0.0001 = 0.01%, 0.01 = 1%) to add when retrying. For Buy orders: current_price + (current_price * offset). For Sell orders: current_price - (current_price * offset). Default: 0.0001 (0.01%)",
-                  example: 0.0001,
-                  default: 0.0001,
-                },
-              },
+                "Limit price for the orders (as string). Both orders will use this price. Orders will retry with current market price if they don't fill.",
+              example: "50000.00",
             },
           },
-          required: ["symbol"],
+          required: ["webhookToken", "symbol", "side", "price"],
         },
         SuccessResponse: {
           type: "object",
@@ -234,23 +100,12 @@ export function getSwaggerDefinition() {
             },
             message: {
               type: "string",
-              example: "buy order executed",
+              example:
+                "2 Buy order request(s) received and will be processed sequentially",
             },
-            result: {
-              type: "object",
-              properties: {
-                success: {
-                  type: "boolean",
-                  example: true,
-                },
-                orderId: {
-                  type: "string",
-                  example: "12345678",
-                },
-                data: {
-                  type: "object",
-                },
-              },
+            symbol: {
+              type: "string",
+              example: "BTCUSDT",
             },
           },
         },

@@ -1,5 +1,3 @@
-// Logger Types
-
 export enum LogLevel {
   Error = "error",
   Warn = "warn",

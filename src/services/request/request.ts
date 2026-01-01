@@ -1,20 +1,37 @@
-import type { PlaceOrderParams, OrderResult } from "src/types";
+import type {
+  PlaceOrderParams,
+  OrderResult,
+  Order,
+  LimitOrder,
+} from "src/types";
 import { LogLevel } from "src/services/logger/logger.types";
 import { logWithContext } from "src/services/logger/logger";
 import { bybitWebsocketClient } from "src/index";
+import { validateOrderParams } from "src/validators/paramsValidations";
 
 export async function placeOrderRequest(
-  params: PlaceOrderParams
+  params: Order<LimitOrder>,
+  reduceOnly = false
 ): Promise<OrderResult> {
+  const validationResult = validateOrderParams(params);
+  if (!validationResult.valid) {
+    logWithContext(LogLevel.Error, "Invalid order parameters", {
+      error: validationResult.webhookValidationError,
+    });
+    return { success: false };
+  }
+
   logWithContext(LogLevel.Info, "Placing order", {
     params,
+    reduceOnly,
   });
 
-  const result = await bybitWebsocketClient.submitOrder(params);
+  const result = await bybitWebsocketClient.submitOrder(params, reduceOnly);
 
   if (result.success) {
     logWithContext(LogLevel.Info, "Order placed", {
       params,
+      reduceOnly,
     });
   }
 

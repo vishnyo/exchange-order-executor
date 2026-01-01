@@ -91,11 +91,13 @@ export function validateSide(side: unknown): ValidationResult {
     return { valid: false, error: "Side must be a string" };
   }
 
+  // Accept both "Buy"/"Sell" (capitalized) and "buy"/"sell" (lowercase)
+  const normalizedSide = side.toLowerCase();
   const validActions = [Action.Buy, Action.Sell];
-  if (!validActions.includes(side as unknown as Action)) {
+  if (!validActions.includes(normalizedSide as unknown as Action)) {
     return {
       valid: false,
-      error: `Action must be one of: ${Action.Buy}, ${Action.Sell}`,
+      error: `Side must be one of: Buy, Sell (or buy, sell)`,
     };
   }
 

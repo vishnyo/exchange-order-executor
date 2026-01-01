@@ -7,7 +7,13 @@
  * @swagger
  * /webhook:
  *   post:
- *     summary: Receive TradingView webhook and execute trades on Bybit
+ *     summary: Receive TradingView webhook and execute two orders on Bybit
+ *     description: |
+ *       Creates two orders of the same side sequentially:
+ *       1. First order: Uses position quantity if exists, otherwise calculates from 95% of available balance
+ *       2. Second order: Placed after first order fills, uses 95% of available balance
+ *
+ *       Both orders will retry with current market price until they fill successfully.
  *     tags: [Webhook]
  *     requestBody:
  *       required: true
@@ -16,65 +22,58 @@
  *           schema:
  *             $ref: '#/components/schemas/WebhookPayload'
  *           examples:
- *             buyLimit:
- *               summary: Buy order (Limit)
+ *             buyOrder:
+ *               summary: Buy order example
  *               value:
- *                 side: "sell"
- *                 symbol: "ETHUSDT.P"
- *                 quantity: "0.01"
- *                 orderType: "Limit"
- *                 price: "2900"
- *                 webhookToken: "123"
- *             buyMarket:
- *               summary: Buy order (Market)
+ *                 webhookToken: "your_webhook_secret_here"
+ *                 symbol: "ETHUSDT"
+ *                 side: "Buy"
+ *                 price: "3000.00"
+ *             sellOrder:
+ *               summary: Sell order example
  *               value:
- *                 side: "buy"
- *                 symbol: "ETHUSDT.P"
- *                 quantity: "0.01"
- *                 orderType: "Market"
- *                 webhookToken: "123"
- *             sellLimit:
- *               summary: Sell order (Limit)
- *               value:
- *                 side: "sell"
- *                 symbol: "ETHUSDT.P"
- *                 quantity: "0.01"
- *                 orderType: "Limit"
- *                 price: "2900"
- *                 webhookToken: "123"
- *             sellMarket:
- *               summary: Sell order (Market)
- *               value:
- *                 side: "sell"
- *                 symbol: "ETHUSDT.P"
- *                 quantity: "0.01"
- *                 orderType: "Market"
- *                 webhookToken: "123"
+ *                 webhookToken: "your_webhook_secret_here"
+ *                 symbol: "ETHUSDT"
+ *                 side: "Sell"
+ *                 price: "3000.00"
  *     responses:
- *       200:
- *         description: Trade executed successfully
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/SuccessResponse'
- *       400:
- *         description: Bad request - missing or invalid parameters
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/ErrorResponse'
- *       401:
- *         description: Unauthorized - invalid webhook secret
+ *       202:
+ *         description: Order request accepted and will be processed sequentially
  *         content:
  *           application/json:
  *             schema:
  *               type: object
  *               properties:
- *                 error:
+ *                 status:
  *                   type: string
- *                   example: "Invalid webhook secret"
+ *                   example: "success"
+ *                 message:
+ *                   type: string
+ *                   example: "2 Buy order request(s) received and will be processed sequentially"
+ *                 symbol:
+ *                   type: string
+ *                   example: "ETHUSDT"
+ *       400:
+ *         description: Bad request - invalid payload (invalid symbol, side, or price)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       401:
+ *         description: Unauthorized - invalid webhook token
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 status:
+ *                   type: string
+ *                   example: "error"
+ *                 message:
+ *                   type: string
+ *                   example: "Authentication failed"
  *       500:
- *         description: Internal server error or trade execution failed
+ *         description: Internal server error
  *         content:
  *           application/json:
  *             schema:

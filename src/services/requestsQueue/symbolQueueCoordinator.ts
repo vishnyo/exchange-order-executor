@@ -1,4 +1,4 @@
-import { LogLevel, Order, MarketOrder, LimitOrder } from "src/types";
+import { LogLevel, WebhookPayload } from "src/types";
 import { logWithContext } from "src/services/logger/logger";
 import { processWebhookRequest } from "src/services/webhookProcessor/webhookProcessor";
 
@@ -11,7 +11,7 @@ class SymbolQueueCoordinator {
   private symbolQueues = new Map<
     string,
     Array<{
-      data: Order<MarketOrder | LimitOrder>;
+      data: WebhookPayload;
     }>
   >();
 
@@ -21,8 +21,8 @@ class SymbolQueueCoordinator {
   /**
    * Queue a request for processing (processes one after another per symbol)
    */
-  async queue(data: Order<MarketOrder | LimitOrder>): Promise<void> {
-    const symbol = data.symbol.replace(".P", "");
+  async queue(data: WebhookPayload): Promise<void> {
+    const symbol = data.symbol;
 
     if (!this.symbolQueues.has(symbol)) {
       this.symbolQueues.set(symbol, []);
@@ -63,13 +63,12 @@ class SymbolQueueCoordinator {
 
     this.processingLocks.set(symbol, true);
 
-    logWithContext(LogLevel.Info, "Processing next request in symbol queue", {
+    logWithContext(LogLevel.Info, "Processing request in symbol queue", {
       symbol,
       remainingInQueue: queue.length - 1,
     });
 
     try {
-      // Process the request (this will wait for order fill, handle retries, etc.)
       await processWebhookRequest(nextItem.data);
     } catch (error) {
       logWithContext(

@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { logWithContext } from "src/services/logger/logger";
 import { LogLevel } from "src/services/logger/logger.types";
+import { getIsDemoTrading, getIsTestnet } from "src/utils/env";
 
 /**
  * Check if an IP address matches a CIDR range or exact IP
@@ -41,15 +42,15 @@ function ipMatches(ip: string, allowedIp: string): boolean {
  * If ALLOWED_IPS is not set, all IPs are allowed (disabled filtering)
  * IP filtering is automatically disabled for demo and testnet environments
  */
-export function ipFilter(
+export function ipFilteringMiddleware(
   req: Request,
   res: Response,
   next: NextFunction
 ): void {
   // Skip IP filtering for demo and testnet environments
-  const isDemoTrading = process.env.BYBIT_DEMO_TRADING === "true";
-  const isTestnet = process.env.BYBIT_TESTNET === "true";
-  
+  const isDemoTrading = getIsDemoTrading();
+  const isTestnet = getIsTestnet();
+
   if (isDemoTrading || isTestnet) {
     return next();
   }

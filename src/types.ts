@@ -1,4 +1,4 @@
-import { OrderResultV5, OrderSideV5, OrderTypeV5 } from "bybit-api";
+import { OrderResultV5, OrderSideV5 } from "bybit-api";
 
 // Global Types - Shared across the entire application
 
@@ -27,15 +27,11 @@ export enum OrderStatus {
   Unknown = "Unknown",
 }
 
-// Order Types (shared)
 export interface PlaceOrderParams {
   symbol: string;
   side: OrderSideV5;
-  orderType: OrderTypeV5;
-  quantity: string;
-  price?: string;
-  stopLoss?: string;
-  takeProfit?: string;
+  orderType: OrderType.Limit;
+  price: string;
 }
 
 export interface OrderResult {
@@ -114,18 +110,16 @@ export interface LimitOrder {
   takeProfit?: string;
 }
 
-export type Order<T extends MarketOrder | LimitOrder> = T & {
+export type Order<T extends MarketOrder | LimitOrder = LimitOrder> = T & {
   quantity: string;
   symbol: string; // "BTCUSDT.P", "ETHUSDT.P"
 };
 
-/**
- * Webhook request body format
- * Contains authentication token at root level and array of orders
- */
 export interface WebhookPayload {
   webhookToken: string;
-  orders: Order<MarketOrder | LimitOrder>[];
+  symbol: string;
+  side: OrderSideV5;
+  price: string;
 }
 
 export { LogLevel } from "src/services/logger/logger.types";

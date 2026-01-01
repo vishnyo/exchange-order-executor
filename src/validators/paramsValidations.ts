@@ -1,5 +1,4 @@
-import { Request } from "express";
-import type { Order, MarketOrder, LimitOrder } from "src/types";
+import type { Order } from "src/types";
 import {
   validateSide,
   validateSymbol,
@@ -46,19 +45,10 @@ export function getErrorMessage(
 /**
  * Validate webhook payload structure (data validation only)
  */
-export function validateWebhook(req: Request): WebhookValidationResult {
-  const data = req.body as Order<MarketOrder | LimitOrder>;
-
-  if (!data) {
-    return {
-      valid: false,
-      webhookValidationError: WebhookValidationError.NO_DATA,
-    };
-  }
-
-  // This function only validates the payload structure
-
-  const actionValidation = validateSide(data?.side);
+export function validateOrderParams(
+  orderParams: Order
+): WebhookValidationResult {
+  const actionValidation = validateSide(orderParams?.side);
   if (!actionValidation.valid) {
     return {
       valid: false,
@@ -66,7 +56,7 @@ export function validateWebhook(req: Request): WebhookValidationResult {
     };
   }
 
-  const symbolValidation = validateSymbol(data?.symbol);
+  const symbolValidation = validateSymbol(orderParams?.symbol);
   if (!symbolValidation.valid) {
     return {
       valid: false,
@@ -74,7 +64,7 @@ export function validateWebhook(req: Request): WebhookValidationResult {
     };
   }
 
-  const quantityValidation = validateQuantity(data?.quantity);
+  const quantityValidation = validateQuantity(orderParams?.quantity);
   if (!quantityValidation.valid) {
     return {
       valid: false,
@@ -82,7 +72,7 @@ export function validateWebhook(req: Request): WebhookValidationResult {
     };
   }
 
-  const orderTypeValidation = validateOrderType(data?.orderType);
+  const orderTypeValidation = validateOrderType(orderParams?.orderType);
   if (!orderTypeValidation.valid) {
     return {
       valid: false,
@@ -90,8 +80,8 @@ export function validateWebhook(req: Request): WebhookValidationResult {
     };
   }
 
-  if (data?.orderType === OrderType.Limit) {
-    const priceValidation = validatePrice(data?.price);
+  if (orderParams?.orderType === OrderType.Limit) {
+    const priceValidation = validatePrice(orderParams?.price);
     if (!priceValidation.valid) {
       return {
         valid: false,

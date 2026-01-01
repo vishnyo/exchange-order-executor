@@ -1,11 +1,10 @@
+import { Request, Response, NextFunction } from "express";
 import { timingSafeEqual } from "crypto";
 import { logWithContext } from "src/services/logger/logger";
 import { LogLevel } from "src/services/logger/logger.types";
-
-function getWebhookSecret(): string {
-  return process.env.WEBHOOK_SECRET || "";
-}
-
+import { createErrorResponse } from "src/utils/responseSanitizer";
+import { WebhookValidationError } from "src/validators/paramsValidations";
+import { getWebhookSecret, getIsDemoTrading } from "src/utils/env";
 /**
  * Constant-time string comparison to prevent timing attacks
  */
@@ -50,53 +49,50 @@ function validateTokenAuth(data: { webhookToken?: string }): boolean {
   return safeCompare(bodyToken, WEBHOOK_SECRET);
 }
 
-/**
- * Authenticate webhook request using token authentication
- * Token must be included in webhook payload as webhookToken
- */
-export function authenticateWebhook(body: string | object): WebhookAuthResult {
-  const isDemoTrading = process.env.BYBIT_DEMO_TRADING === "true";
-
+export function authenticateMiddleware(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): void {
   // In demo mode, allow requests without authentication if no secret is set
-  if (isDemoTrading && !getWebhookSecret()) {
-    return {
-      authenticated: true,
-      method: WebhookAuthMethod.NONE,
-    };
+  if (getIsDemoTrading() && !getWebhookSecret()) {
+    logWithContext(
+      LogLevel.Info,
+      "Webhook authenticated (demo mode, no secret)"
+    );
+    next();
+    return;
   }
 
   // Validate token authentication
   if (getWebhookSecret()) {
     try {
-      const data = typeof body === "object" ? body : JSON.parse(body as string);
-      if (validateTokenAuth(data)) {
+      const body = req.body;
+      if (validateTokenAuth(body)) {
         logWithContext(LogLevel.Info, "Webhook authenticated");
-        return {
-          authenticated: true,
-          method: WebhookAuthMethod.TOKEN,
-        };
+        next();
+        return;
       }
     } catch {
       logWithContext(LogLevel.Error, "Invalid JSON body, can't validate token");
-      return {
-        authenticated: false,
-        method: WebhookAuthMethod.TOKEN,
-      };
+      res
+        .status(401)
+        .json(createErrorResponse(WebhookValidationError.INVALID_SECRET));
+      return;
     }
   }
 
   // Authentication failed
   if (getWebhookSecret()) {
     logWithContext(LogLevel.Error, "Missing or invalid webhookToken");
-    return {
-      authenticated: false,
-      method: WebhookAuthMethod.TOKEN,
-    };
+    res
+      .status(401)
+      .json(createErrorResponse(WebhookValidationError.INVALID_SECRET));
+    return;
   }
 
   logWithContext(LogLevel.Error, "No authentication method configured");
-  return {
-    authenticated: false,
-    method: WebhookAuthMethod.NONE,
-  };
+  res
+    .status(401)
+    .json(createErrorResponse(WebhookValidationError.INVALID_SECRET));
 }

@@ -1,5 +1,10 @@
 import { WebsocketClient, WS_KEY_MAP, RestClientV5 } from "bybit-api";
-import type { PlaceOrderParams, OrderResult } from "src/types";
+import type {
+  PlaceOrderParams,
+  OrderResult,
+  Order,
+  LimitOrder,
+} from "src/types";
 import { OrderType, TradingMode, OrderStatus } from "src/types";
 import { LogLevel } from "src/services/logger/logger.types";
 import { logWithContext } from "src/services/logger/logger";
@@ -532,7 +537,10 @@ export class BybitWebsocketClient {
     };
   }
 
-  async submitOrder(params: PlaceOrderParams): Promise<OrderResult> {
+  async submitOrder(
+    params: Order<LimitOrder>,
+    reduceOnly = false
+  ): Promise<OrderResult> {
     // WebSocket Trade API does NOT support demo trading per Bybit documentation
     // https://bybit-exchange.github.io/docs/v5/websocket/trade/guideline
     // However, it DOES support testnet (wss://stream-testnet.bybit.com/v5/trade)
@@ -571,6 +579,7 @@ export class BybitWebsocketClient {
         side: params.side,
         orderType: params.orderType as OrderParamsV5["orderType"], // Cast enum to literal type
         qty: params.quantity,
+        ...(reduceOnly ? { reduceOnly: true } : {}),
       };
 
       // For Limit orders: price and timeInForce are required
@@ -713,6 +722,138 @@ export class BybitWebsocketClient {
         error instanceof Error ? error.message : String(error);
 
       logWithContext(LogLevel.Error, "Error getting current price", {
+        symbol,
+        error: errorMessage,
+      });
+
+      return null;
+    }
+  }
+
+  async getAvailableBalance(): Promise<number | null> {
+    try {
+      // Get wallet balance
+      const walletResponse = await this.restClient.getWalletBalance({
+        accountType: "UNIFIED",
+      });
+
+      if (
+        walletResponse.retCode !== BYBIT_SUCCESS_CODE ||
+        !walletResponse.result
+      ) {
+        logWithContext(LogLevel.Error, "Failed to retrieve wallet balance", {
+          retCode: walletResponse.retCode,
+          retMsg: walletResponse.retMsg,
+        });
+        return null;
+      }
+
+      const walletData = walletResponse.result;
+
+      if (!walletData.list || walletData.list.length === 0) {
+        logWithContext(LogLevel.Error, "No wallet data found");
+        return null;
+      }
+
+      const account = walletData.list[0];
+
+      if (!account.coin || account.coin.length === 0) {
+        logWithContext(LogLevel.Error, "No coin data found in wallet");
+        return null;
+      }
+
+      // Find USDT balance (or first coin if USDT not found)
+      const usdtCoin =
+        account.coin.find((c: { coin?: string }) => c.coin === "USDT") ||
+        account.coin[0];
+
+      // According to WalletBalanceV5Coin type, use 'free' field for available balance for trading
+      const coinData = usdtCoin as {
+        coin?: string;
+        free?: string; // Available balance for trading
+        walletBalance?: string; // Total wallet balance
+      };
+
+      // Use 'free' field which represents available balance for trading
+      // If 'free' is not available, fall back to walletBalance
+      const availableBalance = parseFloat(
+        coinData.free || coinData.walletBalance || "0"
+      );
+
+      logWithContext(LogLevel.Info, "Retrieved available balance", {
+        availableBalance: availableBalance.toFixed(8),
+        coin: usdtCoin.coin || "USDT",
+        free: coinData.free || "0",
+        walletBalance: coinData.walletBalance || "0",
+      });
+
+      return availableBalance;
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+
+      logWithContext(LogLevel.Error, "Error getting available balance", {
+        error: errorMessage,
+      });
+
+      return null;
+    }
+  }
+
+  /**
+   * Get current position for a symbol
+   * @param symbol Trading symbol (e.g., "BTCUSDT")
+   * @returns Position data with size and side, or null if no position exists
+   */
+  async getPosition(symbol: string): Promise<{
+    size: string;
+    side: "Buy" | "Sell";
+  } | null> {
+    try {
+      const response = await this.restClient.getPositionInfo({
+        category: BYBIT_CATEGORY_LINEAR,
+        symbol: symbol,
+      });
+
+      if (response.retCode !== BYBIT_SUCCESS_CODE || !response.result) {
+        logWithContext(LogLevel.Error, "Failed to retrieve position", {
+          retCode: response.retCode,
+          retMsg: response.retMsg,
+          symbol,
+        });
+        return null;
+      }
+
+      const positionData = response.result;
+
+      if (!positionData.list || positionData.list.length === 0) {
+        logWithContext(LogLevel.Info, "No position found", {
+          symbol,
+        });
+        return null;
+      }
+
+      const position = positionData.list[0] as {
+        size?: string;
+        side?: string;
+      };
+
+      if (!position.size || parseFloat(position.size) === 0) {
+        logWithContext(LogLevel.Info, "Position size is zero", {
+          symbol,
+        });
+        return null;
+      }
+
+      return {
+        size: position.size,
+        side: (position.side === "Buy" ? "Buy" : "Sell") as "Buy" | "Sell",
+      };
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+
+      logWithContext(LogLevel.Error, "Error getting position", {
         symbol,
         error: errorMessage,
       });

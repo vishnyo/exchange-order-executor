@@ -1,36 +1,28 @@
 import express, { Request, Response } from "express";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
-import { BybitWebsocketClient } from "src/services/bybitWebsocketClient/bybitWebsocketClient";
 import {
-  validateWebhook,
-  getErrorMessage,
-} from "src/validators/paramsValidations";
-import type { WebhookPayload, Order, MarketOrder, LimitOrder } from "src/types";
-import { TradingMode } from "src/types";
-import { LogLevel } from "src/services/logger/logger.types";
-import { setupSwagger } from "src/services/swagger";
-import { logger, logWithContext } from "src/services/logger/logger";
+  BybitWebsocketClient,
+  setupSwagger,
+  logger,
+  logWithContext,
+  symbolQueueCoordinator,
+} from "src/services";
+import { WebhookPayload, LogLevel, TradingMode } from "src/types";
 import { loadEnvironment } from "src/utils/envLoader";
 import { setupNodeProcessHandlers } from "src/utils/nodeProcessHandlers";
-import { errorCodeToStatusCode } from "src/utils/errorCodeToStatusCode";
-import { ipFilter } from "src/utils/ipFilter";
+import { ipFilteringMiddleware, authenticateMiddleware } from "src/middlewares";
 import { enforceHttps } from "src/utils/httpsEnforcement";
 import { corsMiddleware } from "src/utils/cors";
-import { authenticateWebhook } from "src/utils/webhookAuth";
-import { isProduction } from "src/utils/env";
+import { getIsDemoTrading, getIsTestnet, isProduction } from "src/utils/env";
 import { healthCheckHandler } from "src/utils/healthCheck";
-import {
-  sanitizeResponse,
-  createErrorResponse,
-} from "src/utils/responseSanitizer";
+import { createErrorResponse } from "src/utils/responseSanitizer";
 import {
   RATE_LIMIT_WINDOW_MS,
   RATE_LIMIT_MAX_REQUESTS,
   EXPRESS_BODY_PARSER_LIMIT,
   DEFAULT_PORT,
 } from "src/constants";
-import { symbolQueueCoordinator } from "src/services/requestsQueue/symbolQueueCoordinator";
 
 loadEnvironment();
 
@@ -87,8 +79,8 @@ app.get("/", healthCheckRateLimiter, healthCheckHandler);
 // Enforce HTTPS in production (applies to all routes after this point)
 app.use(enforceHttps);
 
-const isDemoTrading = process.env.BYBIT_DEMO_TRADING === "true";
-const isTestnet = process.env.BYBIT_TESTNET === "true";
+const isDemoTrading = getIsDemoTrading();
+const isTestnet = getIsTestnet();
 
 const apiKey = process.env.BYBIT_API_KEY || "";
 const apiSecret = process.env.BYBIT_API_SECRET || "";
@@ -122,73 +114,24 @@ bybitWebsocketClient.connect().catch((error: unknown) => {
 
 app.post(
   "/webhook",
-  ipFilter,
+  ipFilteringMiddleware,
   webhookRateLimiter,
+  authenticateMiddleware,
   async (req: Request, res: Response) => {
     try {
       const body = req.body as WebhookPayload;
 
-      const authResult = authenticateWebhook(body);
-
-      if (!authResult.authenticated) {
-        return res.status(401).json({
-          status: "error",
-          message: "Authentication failed",
+      symbolQueueCoordinator.queue(body).catch((error: unknown) => {
+        logWithContext(LogLevel.Error, "Error queueing webhook", {
+          error,
         });
-      }
-
-      const { orders } = body;
-
-      for (let i = 0; i < orders.length; i++) {
-        const order = orders[i];
-
-        // Create a mock request object for validation
-        const mockReq = {
-          ...req,
-          body: order,
-        } as Request;
-
-        const validationResult = validateWebhook(mockReq);
-        if (!validationResult.valid) {
-          const errorMessage = getErrorMessage(
-            validationResult.webhookValidationError!
-          );
-
-          const toSend = {
-            errorMessage,
-            webhookValidationError: validationResult.webhookValidationError,
-          };
-
-          logWithContext(LogLevel.Error, "Webhook validation failed", toSend);
-
-          const statusCode = errorCodeToStatusCode(
-            validationResult.webhookValidationError
-          );
-
-          return res.status(statusCode).json(sanitizeResponse(toSend));
-        }
-      }
-
-      // Queue all orders sequentially (one after another)
-      // The queue system will process them in order per symbol
-      for (const order of orders) {
-        const orderData = order as Order<MarketOrder | LimitOrder>;
-
-        // Queue each order - they will be processed sequentially
-        symbolQueueCoordinator.queue(orderData).catch((error: unknown) => {
-          // Log errors but don't fail the response since we already returned 202
-          logWithContext(LogLevel.Error, "Error queueing request", {
-            symbol: orderData.symbol,
-            side: orderData.side,
-            error: error instanceof Error ? error.message : String(error),
-            stack: error instanceof Error ? error.stack : undefined,
-          });
-        });
-      }
+        return res.status(500).json(createErrorResponse(error));
+      });
 
       return res.status(202).json({
         status: "success",
-        message: `${orders.length} order request(s) received and will be processed sequentially`,
+        message: `2 ${body.side} order request(s) received and will be processed sequentially`,
+        symbol: body.symbol,
       });
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
@@ -220,6 +163,5 @@ app.listen(PORT, () => {
     mode: isDemoTrading ? TradingMode.Demo : TradingMode.Production,
     webhookEndpoint: `${serverUrl}/webhook`,
     ...(swaggerDisabled ? {} : { swaggerUI: `${serverUrl}/api-docs` }),
-    hasWebhookSecret: !!process.env.WEBHOOK_SECRET,
   });
 });

@@ -8,10 +8,9 @@ export interface NodeProcessHandlersConfig {
 export function setupNodeProcessHandlers(
   config?: NodeProcessHandlersConfig
 ): void {
-  process.on("unhandledRejection", (reason, promise) => {
+  process.on("unhandledRejection", (reason, _promise) => {
     logWithContext(LogLevel.Error, "Unhandled Rejection", {
-      reason,
-      promise: promise.toString(),
+      reason: reason instanceof Error ? reason.message : String(reason),
       stack: reason instanceof Error ? reason.stack : undefined,
     });
   });
@@ -44,6 +43,10 @@ export function setupNodeProcessHandlers(
     process.exit(0);
   };
 
-  process.on("SIGTERM", () => shutdown("SIGTERM"));
-  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => {
+    void shutdown("SIGTERM");
+  });
+  process.on("SIGINT", () => {
+    void shutdown("SIGINT");
+  });
 }
