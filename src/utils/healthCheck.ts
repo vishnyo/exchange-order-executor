@@ -7,7 +7,7 @@ import { LogLevel } from "src/types";
  * Returns service status for Render health checks
  * This endpoint bypasses HTTPS enforcement to work with Render's health check system
  */
-export function healthCheckHandler(req: Request, res: Response): void {
+export function healthCheckHandler(_: Request, res: Response): void {
   logWithContext(LogLevel.Info, "Health check request");
   res.status(200).json({
     status: "ok",
