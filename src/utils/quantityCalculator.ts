@@ -19,14 +19,12 @@ export function calculateQuantityFromBalance(
     }
 
     // Calculate quantity: balance / price
-    const calculatedQuantity = truncateString(
-      (balance / orderPrice).toFixed(8)
-    );
+    const calculatedQuantity = truncateString(`${balance / orderPrice}`);
 
     logWithContext(LogLevel.Info, "Calculated quantity from balance", {
       symbol,
-      balance: balance.toFixed(8),
-      orderPrice: orderPrice.toFixed(8),
+      balance,
+      orderPrice,
       calculatedQuantity,
     });
 

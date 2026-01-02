@@ -1,11 +1,6 @@
 import { WebsocketClient, WS_KEY_MAP, RestClientV5 } from "bybit-api";
-import type {
-  PlaceOrderParams,
-  OrderResult,
-  Order,
-  LimitOrder,
-} from "src/types";
-import { OrderType, TradingMode, OrderStatus } from "src/types";
+import type { OrderResult, Order, LimitOrder } from "src/types";
+import { OrderType, TradingMode } from "src/types";
 import { LogLevel } from "src/services/logger/logger.types";
 import { logWithContext } from "src/services/logger/logger";
 import {
@@ -14,21 +9,24 @@ import {
   DEFAULT_ERROR_MESSAGE,
 } from "src/constants";
 import type {
-  BatchCancelOrderParamsV5,
   OrderParamsV5,
   OrderResultV5,
   OrderStatusV5,
+  WSAccountOrderEventV5,
+  WSAccountOrderV5,
+  AccountOrderV5,
 } from "bybit-api";
 
 interface OrderFillPromise {
   resolve: (result: {
     filled: boolean;
-    orderStatus: "Filled" | "PartiallyFilled" | "Cancelled" | "Rejected";
+    orderStatus: OrderStatusV5;
     filledPrice?: number;
     data?: unknown;
   }) => void;
   reject: (error: Error) => void;
   timeout: NodeJS.Timeout;
+  lastOrderState?: WSAccountOrderV5;
 }
 
 export class BybitWebsocketClient {
@@ -239,29 +237,14 @@ export class BybitWebsocketClient {
    * Handle order update events from WebSocket
    * Processes order status updates and resolves pending fill promises
    */
-  private handleOrderUpdate(response: {
-    wsKey: string;
-    [key: string]: unknown;
-  }): void {
+  private handleOrderUpdate(
+    response: WSAccountOrderEventV5 | { wsKey: string; [key: string]: unknown }
+  ): void {
     if (!response || typeof response !== "object") {
       return;
     }
 
-    const orderData = response as {
-      wsKey: string;
-      topic?: string;
-      type?: string;
-      data?: Array<{
-        orderId?: string;
-        orderLinkId?: string;
-        symbol?: string;
-        orderStatus?: string;
-        cumExecQty?: string;
-        avgPrice?: string;
-        cumExecValue?: string;
-        leavesQty?: string;
-      }>;
-    };
+    const orderData = response as WSAccountOrderEventV5;
 
     // Only process order topic updates (ignore other topics like position, execution, etc.)
     if (orderData.topic !== "order") {
@@ -284,14 +267,13 @@ export class BybitWebsocketClient {
           continue; // No one is waiting for this order
         }
 
-        const orderStatus = order.orderStatus || "";
-        const isFilled =
-          orderStatus === "Filled" || orderStatus === OrderStatus.Filled;
+        const orderStatus = order.orderStatus;
 
-        const isCancelled =
-          orderStatus === "Cancelled" || orderStatus === OrderStatus.Cancelled;
-        const isRejected =
-          orderStatus === "Rejected" || orderStatus === OrderStatus.Rejected;
+        const isFilled = orderStatus === "Filled";
+        const isCancelled = orderStatus === "Cancelled";
+        const isRejected = orderStatus === "Rejected";
+
+        pendingFill.lastOrderState = order;
 
         // Extract filled price if available
         let filledPrice: number | undefined;
@@ -753,7 +735,10 @@ export class BybitWebsocketClient {
           };
 
           if (tickerData.lastPrice) {
-            logWithContext(LogLevel.Info, "Current price retrieved");
+            logWithContext(LogLevel.Info, "Current price retrieved", {
+              symbol,
+              currentPrice: tickerData.lastPrice,
+            });
 
             return tickerData.lastPrice;
           }
@@ -902,6 +887,67 @@ export class BybitWebsocketClient {
         error instanceof Error ? error.message : String(error);
 
       logWithContext(LogLevel.Error, "Error getting position", {
+        symbol,
+        error: errorMessage,
+      });
+
+      return null;
+    }
+  }
+
+  /**
+   * Get order history for a specific order by orderId
+   * @param orderId Order ID to query
+   * @param symbol Trading symbol (e.g., "BTCUSDT")
+   * @returns Order
+   */
+  async getOrderHistory(
+    orderId: string,
+    symbol: string
+  ): Promise<AccountOrderV5 | null> {
+    try {
+      logWithContext(LogLevel.Info, "Getting order history", {
+        orderId,
+        symbol,
+      });
+
+      const response = await this.restClient.getHistoricOrders({
+        category: BYBIT_CATEGORY_LINEAR,
+        symbol: symbol,
+        orderId: orderId,
+        limit: 1,
+      });
+
+      if (
+        response.retCode !== BYBIT_SUCCESS_CODE ||
+        !response.result ||
+        !response.result.list ||
+        response.result.list.length === 0
+      ) {
+        logWithContext(LogLevel.Warn, "Order not found in history", {
+          orderId,
+          symbol,
+          retCode: response.retCode,
+          retMsg: response.retMsg,
+        });
+        return null;
+      }
+
+      const order = response.result.list[0];
+
+      logWithContext(LogLevel.Info, "Order history retrieved", {
+        orderId,
+        symbol,
+        order,
+      });
+
+      return order;
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+
+      logWithContext(LogLevel.Error, "Error getting order history", {
+        orderId,
         symbol,
         error: errorMessage,
       });

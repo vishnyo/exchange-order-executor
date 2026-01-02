@@ -18,12 +18,12 @@ export default tseslint.config(
           argsIgnorePattern: "^_",
           varsIgnorePattern: "^_",
           caughtErrorsIgnorePattern: "^_",
-          vars: "all",
-          args: "after-used",
+          vars: "all", // Check all variables
+          args: "all", // Check all arguments (including after-used ones)
           ignoreRestSiblings: true,
         },
       ],
-      "no-unused-vars": "off",
+      "no-unused-vars": "off", // Turn off base rule as it conflicts with @typescript-eslint/no-unused-vars
       "no-console": "off",
     },
   }

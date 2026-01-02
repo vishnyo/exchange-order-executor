@@ -139,13 +139,12 @@ async function placeOrderWithRetry(
         return;
       }
 
-      // Create a new order with the new price
-      const retryOrderParams: Order<LimitOrder> = {
+      const retryWithNewPrice: Order<LimitOrder> = {
         ...orderParams,
         price: newPrice,
       };
 
-      await placeOrderWithRetry(retryOrderParams, reduceOnly);
+      await placeOrderWithRetry(retryWithNewPrice, reduceOnly);
     }
   }
 }

@@ -21,6 +21,7 @@ export enum TradingMode {
 export enum OrderStatus {
   Filled = "Filled",
   PartiallyFilled = "PartiallyFilled",
+  PartiallyFilledCancelled = "PartiallyFilledCancelled",
   New = "New",
   Cancelled = "Cancelled",
   Rejected = "Rejected",
