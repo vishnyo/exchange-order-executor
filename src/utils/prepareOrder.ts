@@ -11,10 +11,9 @@ export function prepareLimitOrderParams<T extends Order<LimitOrder>>(
   params: T
 ): Order<LimitOrder> {
   const { symbol, quantity, side, ...rest } = params;
-  const symbolWithoutSuffix = normalizeSymbol(symbol);
 
   return {
-    symbol: symbolWithoutSuffix,
+    symbol: normalizeSymbol(symbol),
     quantity: truncateString(quantity, 2),
     side: convertSideToOrderSideV5(side),
     ...rest,
