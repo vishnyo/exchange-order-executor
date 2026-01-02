@@ -13,6 +13,7 @@ import {
 } from "src/types";
 import { bybitWebsocketClient } from "src/index";
 import { calculateQuantityFromBalance } from "src/utils/quantityCalculator";
+import { normalizeSymbol } from "src/utils/utils";
 
 async function closeOpenPosition(orderParams: PlaceOrderParams) {
   const position = await bybitWebsocketClient.getPosition(orderParams.symbol);
@@ -151,7 +152,7 @@ async function placeOrderWithRetry(
 
 export async function processWebhookRequest(data: WebhookPayload) {
   const orderParams: PlaceOrderParams = {
-    symbol: data.symbol.replace(".P", ""),
+    symbol: normalizeSymbol(data.symbol),
     side: data.side,
     orderType: OrderType.Limit,
     price: data.price,

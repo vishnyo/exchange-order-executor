@@ -19,3 +19,12 @@ export function truncateString(value: string, precision: number = 2): string {
   const cutDecimalPart = decimalPart.substring(0, precision);
   return `${integerPart}.${cutDecimalPart}`;
 }
+
+/**
+ * Removes the ".P" suffix from TradingView symbols (e.g., "BTCUSDT.P" -> "BTCUSDT")
+ * @param symbol - The symbol string that may contain ".P" suffix
+ * @returns The symbol without the ".P" suffix
+ */
+export function normalizeSymbol(symbol: string): string {
+  return symbol.replace(".P", "");
+}
