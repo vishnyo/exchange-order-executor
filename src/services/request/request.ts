@@ -8,8 +8,9 @@ import { LogLevel } from "src/services/logger/logger.types";
 import { logWithContext } from "src/services/logger/logger";
 import { bybitWebsocketClient } from "src/index";
 import { validateOrderParams } from "src/validators/paramsValidations";
+import { prepareLimitOrderParams } from "src/utils/prepareOrder";
 
-export async function placeOrderRequest(
+export async function placeValidOrder(
   params: Order<LimitOrder>,
   reduceOnly = false
 ): Promise<OrderResult> {
@@ -21,12 +22,17 @@ export async function placeOrderRequest(
     return { success: false };
   }
 
+  const preparedOrderParams = prepareLimitOrderParams(params);
+
   logWithContext(LogLevel.Info, "Placing order", {
     params,
     reduceOnly,
   });
 
-  const result = await bybitWebsocketClient.submitOrder(params, reduceOnly);
+  const result = await bybitWebsocketClient.submitOrder(
+    preparedOrderParams,
+    reduceOnly
+  );
 
   if (result.success) {
     logWithContext(LogLevel.Info, "Order placed", {

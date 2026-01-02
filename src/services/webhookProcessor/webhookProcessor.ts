@@ -1,8 +1,7 @@
-import { OrderSideV5 } from "bybit-api";
 import { logWithContext } from "src/services/logger/logger";
 import {
   cancelOrderRequest,
-  placeOrderRequest,
+  placeValidOrder as validateAndPlaceOrder,
 } from "src/services/request/request";
 import {
   Order,
@@ -12,33 +11,10 @@ import {
   OrderType,
   WebhookPayload,
 } from "src/types";
-import { truncateString } from "src/utils/utils";
 import { bybitWebsocketClient } from "src/index";
 import { calculateQuantityFromBalance } from "src/utils/quantityCalculator";
-import {
-  getErrorMessage,
-  validateOrderParams,
-} from "src/validators/paramsValidations";
 
-function convertSideToOrderSideV5(side: string): OrderSideV5 {
-  return side.toLowerCase() === "buy" ? "Buy" : "Sell";
-}
-
-function prepareLimitOrderParams<T extends Order<LimitOrder>>(
-  params: T
-): Order<LimitOrder> {
-  const { symbol, quantity, side, ...rest } = params;
-  const symbolWithoutSuffix = symbol.replace(".P", "");
-
-  return {
-    symbol: symbolWithoutSuffix,
-    quantity: truncateString(quantity, 2),
-    side: convertSideToOrderSideV5(side),
-    ...rest,
-  };
-}
-
-async function placeClosePositionOrder(orderParams: PlaceOrderParams) {
+async function closeOpenPosition(orderParams: PlaceOrderParams) {
   const position = await bybitWebsocketClient.getPosition(orderParams.symbol);
 
   if (position && parseFloat(position.size) > 0) {
@@ -48,6 +24,7 @@ async function placeClosePositionOrder(orderParams: PlaceOrderParams) {
     const closePositionOrderParams: Order<LimitOrder> = {
       ...orderParams,
       quantity: orderQuantity,
+      side: position.side === "Buy" ? "Sell" : "Buy",
     };
 
     await placeOrderWithRetry(closePositionOrderParams, true);
@@ -83,7 +60,7 @@ async function placeNewPositionOrder(orderParams: PlaceOrderParams) {
     return;
   }
 
-  // Use 95% of available balance
+  // Based on the available balance
   const balanceForOrder = availableBalance * 1;
 
   const calculatedQuantity = calculateQuantityFromBalance(
@@ -100,35 +77,25 @@ async function placeNewPositionOrder(orderParams: PlaceOrderParams) {
   const newOrderParams: Order<LimitOrder> = {
     ...orderParams,
     quantity: calculatedQuantity,
-    price: currentPrice,
-    orderType: OrderType.Limit,
   };
 
-  await placeOrderWithRetry(newOrderParams, false);
+  await validateAndPlaceOrder(newOrderParams, false);
+}
+
+async function cancelAllOrders(orderParams: PlaceOrderParams) {
+  await bybitWebsocketClient.cancelAllOrders(orderParams.symbol);
 }
 
 async function placeOrderWithRetry(
   orderParams: Order<LimitOrder>,
   reduceOnly: boolean
 ) {
-  const validationResult = validateOrderParams(orderParams);
-  if (!validationResult.valid) {
-    logWithContext(LogLevel.Error, "Order params validation failed", {
-      error: getErrorMessage(validationResult.webhookValidationError!),
-    });
-    return;
-  }
-
-  const preparedOrderParams = prepareLimitOrderParams(orderParams);
   // Place order
-  const placeOrderResult = await placeOrderRequest(
-    preparedOrderParams,
-    reduceOnly
-  );
+  const placeOrderResult = await validateAndPlaceOrder(orderParams, reduceOnly);
 
   if (!placeOrderResult.success || !placeOrderResult.data?.orderId) {
-    logWithContext(LogLevel.Error, "Order placement failed", {
-      symbol: preparedOrderParams.symbol,
+    logWithContext(LogLevel.Error, "Retrying order placement failed", {
+      symbol: orderParams.symbol,
     });
     return;
   }
@@ -143,7 +110,7 @@ async function placeOrderWithRetry(
     if (orderFillResult.orderStatus === "Filled") {
       logWithContext(LogLevel.Info, "Order filled successfully", {
         orderId,
-        symbol: preparedOrderParams.symbol,
+        symbol: orderParams.symbol,
         filledPrice: orderFillResult.filledPrice,
       });
     } else if (
@@ -152,7 +119,7 @@ async function placeOrderWithRetry(
     ) {
       logWithContext(LogLevel.Warn, "Order cancelled or rejected", {
         orderId,
-        symbol: preparedOrderParams.symbol,
+        symbol: orderParams.symbol,
         orderStatus: orderFillResult.orderStatus,
       });
     }
@@ -161,10 +128,10 @@ async function placeOrderWithRetry(
       error instanceof Error && error.message.includes("Timeout");
 
     if (isTimeout) {
-      await cancelOrderRequest(orderId, preparedOrderParams.symbol);
+      await cancelOrderRequest(orderId, orderParams.symbol);
 
       const newPrice = await bybitWebsocketClient.getCurrentPrice(
-        preparedOrderParams.symbol
+        orderParams.symbol
       );
 
       if (!newPrice) {
@@ -173,12 +140,11 @@ async function placeOrderWithRetry(
 
       // Create a new order with the new price
       const retryOrderParams: Order<LimitOrder> = {
-        ...preparedOrderParams,
+        ...orderParams,
         price: newPrice,
       };
 
-      const retryOrder = prepareLimitOrderParams(retryOrderParams);
-      await placeOrderWithRetry(retryOrder, reduceOnly);
+      await placeOrderWithRetry(retryOrderParams, reduceOnly);
     }
   }
 }
@@ -191,7 +157,9 @@ export async function processWebhookRequest(data: WebhookPayload) {
     price: data.price,
   };
 
-  await placeClosePositionOrder(orderParams);
+  await cancelAllOrders(orderParams);
+
+  await closeOpenPosition(orderParams);
 
   await placeNewPositionOrder(orderParams);
 }

@@ -13,7 +13,12 @@ import {
   BYBIT_SUCCESS_CODE,
   DEFAULT_ERROR_MESSAGE,
 } from "src/constants";
-import type { OrderParamsV5, OrderResultV5, OrderStatusV5 } from "bybit-api";
+import type {
+  BatchCancelOrderParamsV5,
+  OrderParamsV5,
+  OrderResultV5,
+  OrderStatusV5,
+} from "bybit-api";
 
 interface OrderFillPromise {
   resolve: (result: {
@@ -324,6 +329,52 @@ export class BybitWebsocketClient {
           });
         }
       }
+    }
+  }
+
+  async cancelAllOrders(symbol: string): Promise<OrderResult> {
+    try {
+      logWithContext(LogLevel.Info, "Canceling all orders for symbol", {
+        symbol,
+      });
+
+      const response = await this.restClient.cancelAllOrders({
+        category: BYBIT_CATEGORY_LINEAR,
+        symbol: symbol,
+      });
+
+      if (response.retCode === BYBIT_SUCCESS_CODE) {
+        logWithContext(LogLevel.Info, "All orders canceled successfully", {
+          symbol,
+          amount: response.result.list.length,
+          retCode: response.retCode,
+        });
+
+        return {
+          success: true,
+        };
+      } else {
+        logWithContext(LogLevel.Error, "Failed to cancel all orders", {
+          symbol,
+          retCode: response.retCode,
+          retMsg: response.retMsg,
+        });
+
+        return {
+          success: false,
+        };
+      }
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      logWithContext(LogLevel.Error, "Error canceling multiple orders", {
+        symbol,
+        error: errorMessage,
+      });
+
+      return {
+        success: false,
+      };
     }
   }
 
