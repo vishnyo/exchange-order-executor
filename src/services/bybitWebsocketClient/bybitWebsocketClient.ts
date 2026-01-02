@@ -286,10 +286,7 @@ export class BybitWebsocketClient {
 
         const orderStatus = order.orderStatus || "";
         const isFilled =
-          orderStatus === "Filled" ||
-          orderStatus === "PartiallyFilled" ||
-          orderStatus === OrderStatus.Filled ||
-          orderStatus === OrderStatus.PartiallyFilled;
+          orderStatus === "Filled" || orderStatus === OrderStatus.Filled;
 
         const isCancelled =
           orderStatus === "Cancelled" || orderStatus === OrderStatus.Cancelled;
