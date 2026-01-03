@@ -47,27 +47,13 @@ async function placeNewPositionOrder(orderParams: PlaceOrderParams) {
     return;
   }
 
-  const currentPrice = await bybitWebsocketClient.getCurrentPrice(
-    orderParams.symbol
-  );
-  if (!currentPrice) {
-    logWithContext(
-      LogLevel.Error,
-      "Could not get current price for calculating quantity",
-      {
-        symbol: orderParams.symbol,
-      }
-    );
-    return;
-  }
-
   // Based on the available balance
   const balanceForOrder = availableBalance * 1;
 
   const calculatedQuantity = calculateQuantityFromBalance(
     orderParams.symbol,
     balanceForOrder,
-    currentPrice
+    orderParams.price
   );
 
   if (!calculatedQuantity) {
