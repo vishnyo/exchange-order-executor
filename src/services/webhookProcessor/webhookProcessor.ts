@@ -15,7 +15,7 @@ import { bybitWebsocketClient } from "src/index";
 import { calculateQuantityFromBalance } from "src/utils/quantityCalculator";
 import { normalizeSymbol } from "src/utils/utils";
 
-async function closeOpenPosition(orderParams: PlaceOrderParams) {
+async function closeOpenedPosition(orderParams: PlaceOrderParams) {
   const position = await bybitWebsocketClient.getPosition(orderParams.symbol);
 
   if (position && parseFloat(position.size) > 0) {
@@ -142,7 +142,7 @@ export async function processWebhookRequest(data: WebhookPayload) {
 
   await cancelAllOrders(orderParams);
 
-  await closeOpenPosition(orderParams);
+  await closeOpenedPosition(orderParams);
 
   await placeNewPositionOrder(orderParams);
 }
