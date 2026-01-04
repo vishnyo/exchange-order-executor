@@ -763,7 +763,7 @@ export class BybitWebsocketClient {
     }
   }
 
-  async getAvailableBalance(): Promise<number | null> {
+  async getAvailableBalance(): Promise<string | null> {
     try {
       // Get wallet balance
       const walletResponse = await this.restClient.getWalletBalance({
@@ -809,12 +809,10 @@ export class BybitWebsocketClient {
 
       // Use 'free' field which represents available balance for trading
       // If 'free' is not available, fall back to walletBalance
-      const availableBalance = parseFloat(
-        coinData.free || coinData.walletBalance || "0"
-      );
+      const availableBalance = coinData.free || coinData.walletBalance || "0";
 
       logWithContext(LogLevel.Info, "Retrieved available balance", {
-        availableBalance: availableBalance.toFixed(8),
+        availableBalance,
         coin: usdtCoin.coin || "USDT",
         free: coinData.free || "0",
         walletBalance: coinData.walletBalance || "0",

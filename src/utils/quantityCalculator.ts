@@ -2,13 +2,15 @@ import { LogLevel } from "src/services/logger/logger.types";
 import { logWithContext } from "src/services/logger/logger";
 import { truncateString } from "./utils";
 
+const PERCENTAGE_OF_BALANCE = 0.98;
+
 export function calculateQuantityFromBalance(
   symbol: string,
-  balance: number,
+  balance: string,
   price: string
 ): string | null {
   try {
-    const orderPrice = parseFloat(price);
+    const orderPrice = Number(price);
 
     if (isNaN(orderPrice) || orderPrice <= 0) {
       logWithContext(LogLevel.Error, "Invalid price for calculating quantity", {
@@ -19,7 +21,9 @@ export function calculateQuantityFromBalance(
     }
 
     // Calculate quantity: balance / price
-    const calculatedQuantity = truncateString(`${balance / orderPrice}`);
+    const calculatedQuantity = truncateString(
+      `${(Number(balance) * PERCENTAGE_OF_BALANCE) / orderPrice}`
+    );
 
     logWithContext(LogLevel.Info, "Calculated quantity from balance", {
       symbol,

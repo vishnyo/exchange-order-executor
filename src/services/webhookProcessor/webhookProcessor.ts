@@ -47,12 +47,9 @@ async function placeNewPositionOrder(orderParams: PlaceOrderParams) {
     return;
   }
 
-  // Based on the available balance
-  const balanceForOrder = availableBalance * 1;
-
   const calculatedQuantity = calculateQuantityFromBalance(
     orderParams.symbol,
-    balanceForOrder,
+    availableBalance,
     orderParams.price
   );
 
