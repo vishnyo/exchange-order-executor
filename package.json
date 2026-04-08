@@ -14,6 +14,7 @@
     "dev:demo": "NODE_ENV=demo npm run build:dev && nodemon --watch src --ext ts --exec 'tsc && tsc-alias && NODE_ENV=demo node dist/index.js'",
     "dev:testnet": "NODE_ENV=testnet npm run build:dev && nodemon --watch src --ext ts --exec 'tsc && tsc-alias && NODE_ENV=testnet node dist/index.js'",
     "dev:prod": "NODE_ENV=production npm run build:dev && nodemon --watch src --ext ts --exec 'tsc && tsc-alias && NODE_ENV=production node dist/index.js'",
+    "dev:prod:swagger": "NODE_ENV=production npm run build:dev && nodemon --watch src --ext ts --exec 'tsc && tsc-alias && NODE_ENV=production ALLOWED_ORIGINS=http://localhost:5000,http://127.0.0.1:5000 node dist/index.js'",
     "watch": "tsc --watch",
     "clean": "rm -rf dist",
     "clean:all": "rm -rf dist node_modules package-lock.json",

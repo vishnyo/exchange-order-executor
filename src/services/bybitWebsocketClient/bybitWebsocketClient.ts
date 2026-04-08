@@ -8,6 +8,11 @@ import {
   BYBIT_SUCCESS_CODE,
   DEFAULT_ERROR_MESSAGE,
 } from "src/constants";
+import {
+  fetchAccountFundingSummary,
+  type AccountFundingSummary,
+  type AccountFundingSummaryOptions,
+} from "src/services/accountFunding/fetchAccountFundingSummary";
 import type {
   OrderParamsV5,
   OrderResultV5,
@@ -68,6 +73,7 @@ export class BybitWebsocketClient {
       key: config.apiKey || "",
       secret: config.apiSecret || "",
       testnet: this.testnet,
+      demoTrading: this.demoTrading,
     });
   }
 
@@ -829,6 +835,17 @@ export class BybitWebsocketClient {
 
       return null;
     }
+  }
+
+  /**
+   * Aggregate successful on-chain deposits and withdrawals (Bybit asset API) plus current UNIFIED wallet
+   * balances for one coin. May perform many API calls for full history.
+   */
+  async getAccountFundingSummary(
+    coin: string = "USDT",
+    options?: AccountFundingSummaryOptions
+  ): Promise<AccountFundingSummary> {
+    return fetchAccountFundingSummary(this.restClient, coin, options);
   }
 
   /**

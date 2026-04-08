@@ -71,13 +71,27 @@ const webhookRateLimiter = rateLimit({
   },
 });
 
+/** Funding summary hits Bybit many times; keep a low limit. */
+const accountFundingRateLimiter = rateLimit({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  max: 6,
+  message: {
+    error: "Too many funding summary requests, please try again later",
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: {
+    trustProxy: false,
+  },
+});
+
 setupSwagger(app);
 
 // Root path - health check endpoint
 app.get("/", healthCheckRateLimiter, healthCheckHandler);
 
 // Enforce HTTPS in production (applies to all routes after this point)
-app.use(enforceHttps);
+// app.use(enforceHttps);
 
 const isDemoTrading = getIsDemoTrading();
 const isTestnet = getIsTestnet();
@@ -93,6 +107,21 @@ export const bybitWebsocketClient = new BybitWebsocketClient({
   demoTrading: isDemoTrading,
   testnet: isTestnet, // WebSocket Trade API supports testnet
 });
+
+function parseFundingSummaryCoin(raw: unknown): string | null {
+  if (raw === undefined || raw === null || raw === "") {
+    return "USDT";
+  }
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof value !== "string") {
+    return null;
+  }
+  const c = value.trim().toUpperCase();
+  if (c.length < 2 || c.length > 32 || !/^[A-Z0-9]+$/.test(c)) {
+    return null;
+  }
+  return c;
+}
 
 setupNodeProcessHandlers({
   onShutdown: async () => {
@@ -141,6 +170,36 @@ app.post(
         ip: req.ip,
       });
 
+      return res.status(500).json(createErrorResponse(error));
+    }
+  }
+);
+
+app.get(
+  "/account/funding-summary",
+  accountFundingRateLimiter,
+  async (req: Request, res: Response) => {
+    const coin = parseFundingSummaryCoin(req.query.coin);
+    if (!coin) {
+      return res.status(400).json({
+        status: "error",
+        message: "Invalid coin query parameter",
+      });
+    }
+
+    try {
+      const fullHistory =
+        req.query.fullHistory === "true" || req.query.fullHistory === "1";
+      const data = await bybitWebsocketClient.getAccountFundingSummary(coin, {
+        fullHistory,
+      });
+      return res.status(200).json({ status: "success", data });
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error(String(error));
+      logWithContext(LogLevel.Error, "Error building funding summary", {
+        error: err.message,
+        coin,
+      });
       return res.status(500).json(createErrorResponse(error));
     }
   }

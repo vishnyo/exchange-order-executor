@@ -54,6 +54,10 @@ export function getSwaggerDefinition() {
         name: "Webhook",
         description: "TradingView webhook endpoints for trade execution",
       },
+      {
+        name: "Account",
+        description: "Account funding and balance helpers",
+      },
     ],
     components: {
       schemas: {
