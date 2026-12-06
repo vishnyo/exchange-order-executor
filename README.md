@@ -389,6 +389,27 @@ npm run watch
 npm run dev
 ```
 
+### Tests
+
+Unit tests use Jest. The Bybit client is mocked, so tests make no network calls and need no API keys.
+
+```bash
+npm test                # run all tests
+npm run test:coverage   # run with a coverage report
+npm run check           # lint + typecheck + tests
+```
+
+The tests cover:
+
+- webhook payload validation (symbol, side, quantity, price, order type)
+- webhook secret check in `authenticateMiddleware`, including demo mode without a secret
+- order preparation: symbol normalization, quantity truncation, side mapping
+- position sizing from the available balance
+- order placement and cancellation, including exchange errors
+- the webhook flow: cancel open orders, close the current position, open a new one, and re-place the closing order at the current price after a fill timeout
+
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, build and tests on every push to `main` and on pull requests.
+
 ## Important Notes
 
 ⚠️ **Risk Warning**: Trading cryptocurrencies involves substantial risk. This service executes trades automatically based on webhook signals. Always:
