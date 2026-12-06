@@ -2,6 +2,8 @@
 
 A Node.js/TypeScript webhook service that receives trading signals from TradingView and executes orders on Bybit (USDT perpetuals, `linear` category).
 
+Written Dec 2025 – Jan 2026 for my own trading; tests, CI and docs added in Dec 2026 before publishing.
+
 ## Features
 
 - 🎯 Receives TradingView alert webhooks on `POST /webhook`
@@ -18,8 +20,9 @@ A Node.js/TypeScript webhook service that receives trading signals from TradingV
 2. The signal goes into an in-memory queue per symbol, so signals for one symbol run one after another. The symbol is normalized first, so `BTCUSDT.P` and `BTCUSDT` share one queue.
 3. All open orders for the symbol are cancelled (REST).
 4. If a position is open, a reduce-only limit order on the opposite side closes it at the signal price.
-5. The service waits up to 5 seconds for that order to fill, using the private WebSocket `order` stream. On timeout it cancels the order and places it again at the last traded price, until it fills.
-6. A new GTC limit order is placed in the signal direction at the signal price, sized at 99% of the available USDT balance divided by the price. The service does not wait for this order to fill.
+5. The service waits up to 5 seconds for that order to fill, using the private WebSocket `order` stream. A final status that arrives before the wait starts is kept and used. On timeout it cancels the order and places it again at the last traded price, until it fills.
+6. If the closing order is cancelled, rejected or cannot be placed, processing stops and no new position is opened.
+7. A new GTC limit order is placed in the signal direction at the signal price, sized at 99% of the available USDT balance divided by the price. The service does not wait for this order to fill.
 
 Orders are sent through the Bybit WebSocket Trade API (`order.create`). Cancels, prices, balance and positions use the REST API.
 
@@ -153,9 +156,11 @@ The tests cover:
 - position sizing from the available balance
 - order placement and cancellation, including exchange errors
 - the processing flow: cancel open orders, close the current position, open a new one, and re-place the closing order at the current price after a fill timeout
+- no new position when the closing order is cancelled, rejected or not placed, and logging of non-timeout errors while waiting for a fill
+- `waitForOrderFill`: a fill that arrives before the wait starts, early `Cancelled`, timeout with `OrderFillTimeoutError`
 - the per-symbol queue: `BTCUSDT.P` and `BTCUSDT` run one after another in one queue, different symbols run in parallel, and a failed signal does not block the queue
 
-Not covered yet: the Bybit WebSocket client, the IP filter and the HTTP routes.
+Not covered yet: the WebSocket connection, reconnection and order submission (only `waitForOrderFill` is tested), the IP filter and the HTTP routes.
 
 CI (`.github/workflows/ci.yml`) runs typecheck, lint, build and tests on every push to `main` and on pull requests.
 
@@ -166,6 +171,7 @@ CI (`.github/workflows/ci.yml`) runs typecheck, lint, build and tests on every p
 - **Validation after `202`.** The webhook answers `202` before the payload is validated. An invalid payload, or an error while queueing, is only reported in the logs, and open orders for the symbol may already be cancelled by then.
 - **No REST fallback for orders.** Orders go through the WebSocket Trade API only. If the WebSocket is down, orders fail. Reconnection gives up after 5 attempts.
 - **Unbounded re-pricing.** The closing order is re-placed at the last price until it fills, with no attempt limit and the original quantity.
+- **A failed close stops the signal.** If the position cannot be closed, the signal ends there; the position stays open and nothing retries it later.
 - **New position order is not tracked.** It stays open as a GTC limit order until it fills or the next signal for the symbol cancels it.
 - **Fixed sizing.** Every new position uses 99% of the available USDT balance; there is no per-signal size, stop loss or take profit.
 - **Demo trading cannot place orders** (see Environment Modes).
