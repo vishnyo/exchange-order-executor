@@ -15,7 +15,7 @@ A Node.js/TypeScript webhook service that receives trading signals from TradingV
 ## How it works
 
 1. `POST /webhook` passes the IP filter, rate limiter and token check, then answers `202 Accepted` right away.
-2. The signal goes into an in-memory queue per symbol, so signals for one symbol run one after another.
+2. The signal goes into an in-memory queue per symbol, so signals for one symbol run one after another. The symbol is normalized first, so `BTCUSDT.P` and `BTCUSDT` share one queue.
 3. All open orders for the symbol are cancelled (REST).
 4. If a position is open, a reduce-only limit order on the opposite side closes it at the signal price.
 5. The service waits up to 5 seconds for that order to fill, using the private WebSocket `order` stream. On timeout it cancels the order and places it again at the last traded price, until it fills.
@@ -153,8 +153,9 @@ The tests cover:
 - position sizing from the available balance
 - order placement and cancellation, including exchange errors
 - the processing flow: cancel open orders, close the current position, open a new one, and re-place the closing order at the current price after a fill timeout
+- the per-symbol queue: `BTCUSDT.P` and `BTCUSDT` run one after another in one queue, different symbols run in parallel, and a failed signal does not block the queue
 
-Not covered yet: the per-symbol queue (`symbolQueueCoordinator`), the Bybit WebSocket client, the IP filter and the HTTP routes.
+Not covered yet: the Bybit WebSocket client, the IP filter and the HTTP routes.
 
 CI (`.github/workflows/ci.yml`) runs typecheck, lint, build and tests on every push to `main` and on pull requests.
 
@@ -162,7 +163,7 @@ CI (`.github/workflows/ci.yml`) runs typecheck, lint, build and tests on every p
 
 - **In-memory queue.** Pending signals live in process memory and are lost on restart or crash.
 - **No idempotency.** Orders are sent without an `orderLinkId` and there is no deduplication key, so a duplicated webhook places duplicate orders.
-- **Validation after `202`.** The webhook answers `202` before the payload is validated. An invalid payload is only reported in the logs, and open orders for the symbol may already be cancelled by then.
+- **Validation after `202`.** The webhook answers `202` before the payload is validated. An invalid payload, or an error while queueing, is only reported in the logs, and open orders for the symbol may already be cancelled by then.
 - **No REST fallback for orders.** Orders go through the WebSocket Trade API only. If the WebSocket is down, orders fail. Reconnection gives up after 5 attempts.
 - **Unbounded re-pricing.** The closing order is re-placed at the last price until it fills, with no attempt limit and the original quantity.
 - **New position order is not tracked.** It stays open as a GTC limit order until it fills or the next signal for the symbol cancels it.
