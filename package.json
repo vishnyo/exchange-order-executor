@@ -4,7 +4,7 @@
   "description": "TradingView webhook service that executes orders on Bybit",
   "main": "dist/index.js",
   "scripts": {
-    "build": "tsc && tsc-alias",
+    "build": "npm ci --include=dev && tsc && tsc-alias",
     "build:dev": "tsc && tsc-alias",
     "start": "node dist/index.js",
     "start:demo": "NODE_ENV=demo node dist/index.js",

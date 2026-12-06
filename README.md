@@ -66,6 +66,8 @@ Orders are sent through the Bybit WebSocket Trade API (`order.create`). Cancels,
 
    For development with auto-reload: `npm run dev:testnet` (also `dev:demo`, `dev:prod`).
 
+   `npm run build` installs dependencies from `package-lock.json` itself (`npm ci --include=dev`), so a host such as Render can use `npm run build` as its build command. CI and local builds use `npm run build:dev`, which only compiles.
+
 ## TradingView Webhook Setup
 
 1. In TradingView, create an alert on your strategy or indicator.
