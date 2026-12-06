@@ -401,4 +401,4 @@ npm run dev
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE).
