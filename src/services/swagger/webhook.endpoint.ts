@@ -7,13 +7,13 @@
  * @swagger
  * /webhook:
  *   post:
- *     summary: Receive TradingView webhook and execute two orders on Bybit
+ *     summary: Receive a TradingView webhook and execute it on Bybit
  *     description: |
- *       Creates two orders of the same side sequentially:
- *       1. First order: Uses position quantity if exists, otherwise calculates from 95% of available balance
- *       2. Second order: Placed after first order fills, uses 95% of available balance
- *
- *       Both orders will retry with current market price until they fill successfully.
+ *       Returns 202 and queues the signal per symbol. Processing then:
+ *       1. Cancels open orders for the symbol.
+ *       2. Closes an open position with a reduce-only limit order; on a 5 s fill timeout
+ *          it cancels and re-places the order at the last price.
+ *       3. Places a new limit order in the signal direction, sized from 99% of the available balance.
  *     tags: [Webhook]
  *     requestBody:
  *       required: true
@@ -53,12 +53,6 @@
  *                 symbol:
  *                   type: string
  *                   example: "ETHUSDT"
- *       400:
- *         description: Bad request - invalid payload (invalid symbol, side, or price)
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/ErrorResponse'
  *       401:
  *         description: Unauthorized - invalid webhook token
  *         content:
