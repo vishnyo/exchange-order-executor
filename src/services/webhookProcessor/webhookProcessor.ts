@@ -14,8 +14,15 @@ import {
 import { bybitWebsocketClient } from "src/index";
 import { calculateQuantityFromBalance } from "src/utils/quantityCalculator";
 import { normalizeSymbol } from "src/utils/utils";
+import { OrderFillTimeoutError } from "src/services/bybitWebsocketClient/bybitWebsocketClient";
 
-async function closeOpenedPosition(orderParams: PlaceOrderParams) {
+/**
+ * Close the open position, if any.
+ * Returns true when there is no position or the closing order filled.
+ */
+async function closeOpenedPosition(
+  orderParams: PlaceOrderParams
+): Promise<boolean> {
   const position = await bybitWebsocketClient.getPosition(orderParams.symbol);
 
   if (position && parseFloat(position.size) > 0) {
@@ -28,13 +35,12 @@ async function closeOpenedPosition(orderParams: PlaceOrderParams) {
       side: position.side === "Buy" ? "Sell" : "Buy",
     };
 
-    await placeOrderWithRetry(closePositionOrderParams, true);
-    return;
+    return placeOrderWithRetry(closePositionOrderParams, true);
   }
   logWithContext(LogLevel.Info, "No open position found", {
     symbol: orderParams.symbol,
   });
-  return;
+  return true;
 }
 
 async function placeNewPositionOrder(orderParams: PlaceOrderParams) {
@@ -70,18 +76,23 @@ async function cancelAllOrders(orderParams: PlaceOrderParams) {
   await bybitWebsocketClient.cancelAllOrders(orderParams.symbol);
 }
 
+/**
+ * Place an order and wait for it to fill, re-pricing on fill timeout.
+ * Returns true only when the order filled.
+ */
 async function placeOrderWithRetry(
   orderParams: Order<LimitOrder>,
   reduceOnly: boolean
-) {
+): Promise<boolean> {
   // Place order
   const placeOrderResult = await validateAndPlaceOrder(orderParams, reduceOnly);
 
   if (!placeOrderResult.success || !placeOrderResult.data?.orderId) {
-    logWithContext(LogLevel.Error, "Retrying order placement failed", {
+    logWithContext(LogLevel.Error, "Order placement failed", {
       symbol: orderParams.symbol,
+      reduceOnly,
     });
-    return;
+    return false;
   }
 
   const orderId = placeOrderResult.data.orderId;
@@ -97,38 +108,46 @@ async function placeOrderWithRetry(
         symbol: orderParams.symbol,
         filledPrice: orderFillResult.filledPrice,
       });
-    } else if (
-      orderFillResult.orderStatus === "Cancelled" ||
-      orderFillResult.orderStatus === "Rejected"
-    ) {
-      logWithContext(LogLevel.Warn, "Order cancelled or rejected", {
+      return true;
+    }
+
+    logWithContext(LogLevel.Warn, "Order cancelled or rejected", {
+      orderId,
+      symbol: orderParams.symbol,
+      orderStatus: orderFillResult.orderStatus,
+    });
+    return false;
+  } catch (error) {
+    if (!(error instanceof OrderFillTimeoutError)) {
+      logWithContext(LogLevel.Error, "Error while waiting for order fill", {
         orderId,
         symbol: orderParams.symbol,
-        orderStatus: orderFillResult.orderStatus,
+        reduceOnly,
+        error: error instanceof Error ? error.message : String(error),
       });
+      return false;
     }
-  } catch (error) {
-    const isTimeout =
-      error instanceof Error && error.message.includes("Timeout");
 
-    if (isTimeout) {
-      await cancelOrderRequest(orderId, orderParams.symbol);
+    await cancelOrderRequest(orderId, orderParams.symbol);
 
-      const newPrice = await bybitWebsocketClient.getCurrentPrice(
-        orderParams.symbol
-      );
+    const newPrice = await bybitWebsocketClient.getCurrentPrice(
+      orderParams.symbol
+    );
 
-      if (!newPrice) {
-        return;
-      }
-
-      const retryWithNewPrice: Order<LimitOrder> = {
-        ...orderParams,
-        price: newPrice,
-      };
-
-      await placeOrderWithRetry(retryWithNewPrice, reduceOnly);
+    if (!newPrice) {
+      logWithContext(LogLevel.Error, "No current price, stopping re-pricing", {
+        orderId,
+        symbol: orderParams.symbol,
+      });
+      return false;
     }
+
+    const retryWithNewPrice: Order<LimitOrder> = {
+      ...orderParams,
+      price: newPrice,
+    };
+
+    return placeOrderWithRetry(retryWithNewPrice, reduceOnly);
   }
 }
 
@@ -142,7 +161,16 @@ export async function processWebhookRequest(data: WebhookPayload) {
 
   await cancelAllOrders(orderParams);
 
-  await closeOpenedPosition(orderParams);
+  const positionClosed = await closeOpenedPosition(orderParams);
+
+  if (!positionClosed) {
+    logWithContext(
+      LogLevel.Error,
+      "Position was not closed, not opening a new position",
+      { symbol: orderParams.symbol, side: orderParams.side }
+    );
+    return;
+  }
 
   await placeNewPositionOrder(orderParams);
 }

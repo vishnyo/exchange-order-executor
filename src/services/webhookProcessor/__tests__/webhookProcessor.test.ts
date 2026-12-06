@@ -1,6 +1,8 @@
 import { processWebhookRequest } from "src/services/webhookProcessor/webhookProcessor";
 import { bybitWebsocketClient } from "src/index";
 import { OrderType, WebhookPayload } from "src/types";
+import { OrderFillTimeoutError } from "src/services/bybitWebsocketClient/bybitWebsocketClient";
+import { logWithContext } from "src/services/logger/logger";
 
 jest.mock("src/index", () => ({
   bybitWebsocketClient: {
@@ -111,7 +113,7 @@ describe("processWebhookRequest", () => {
       getCurrentPrice: "1990",
     });
     client.waitForOrderFill
-      .mockRejectedValueOnce(new Error("Timeout waiting for fill"))
+      .mockRejectedValueOnce(new OrderFillTimeoutError("new-order"))
       .mockResolvedValueOnce({ orderStatus: "Filled", filledPrice: 1990 });
 
     await processWebhookRequest(payload);
@@ -124,7 +126,7 @@ describe("processWebhookRequest", () => {
     );
   });
 
-  it("stops retrying when the closing order cannot be placed", async () => {
+  it("does not open a new position when the closing order cannot be placed", async () => {
     mockClient({
       getPosition: { size: "1", side: "Buy" },
       submitOrder: { success: false },
@@ -133,7 +135,45 @@ describe("processWebhookRequest", () => {
     await processWebhookRequest(payload);
 
     expect(client.waitForOrderFill).not.toHaveBeenCalled();
-    // one failed close attempt + the new position order
-    expect(client.submitOrder).toHaveBeenCalledTimes(2);
+    // only the failed close attempt, no new position order
+    expect(client.submitOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["Cancelled", "Rejected"])(
+    "does not open a new position when the closing order is %s",
+    async (orderStatus) => {
+      mockClient({ getPosition: { size: "1", side: "Buy" } });
+      client.waitForOrderFill.mockResolvedValue({
+        orderStatus: orderStatus as "Cancelled" | "Rejected",
+      });
+
+      await processWebhookRequest(payload);
+
+      expect(client.submitOrder).toHaveBeenCalledTimes(1);
+      expect(client.submitOrder).toHaveBeenCalledWith(
+        expect.objectContaining({ side: "Sell" }),
+        true
+      );
+      expect(logWithContext).toHaveBeenCalledWith(
+        "error",
+        "Position was not closed, not opening a new position",
+        expect.objectContaining({ symbol: "ETHUSDT" })
+      );
+    }
+  );
+
+  it("logs a non-timeout error while waiting for the fill and stops", async () => {
+    mockClient({ getPosition: { size: "1", side: "Buy" } });
+    client.waitForOrderFill.mockRejectedValue(new Error("socket closed"));
+
+    await processWebhookRequest(payload);
+
+    expect(client.cancelOrder).not.toHaveBeenCalled();
+    expect(client.submitOrder).toHaveBeenCalledTimes(1);
+    expect(logWithContext).toHaveBeenCalledWith(
+      "error",
+      "Error while waiting for order fill",
+      expect.objectContaining({ orderId: "new-order", error: "socket closed" })
+    );
   });
 });
