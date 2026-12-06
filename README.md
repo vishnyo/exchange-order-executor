@@ -1,392 +1,137 @@
 # Exchange Order Executor
 
-A Node.js/TypeScript webhook service that receives trading signals from TradingView and executes orders on Bybit.
+A Node.js/TypeScript webhook service that receives trading signals from TradingView and executes orders on Bybit (USDT perpetuals, `linear` category).
 
 ## Features
 
-- 🎯 Receives webhooks from TradingView alerts
-- 📈 Executes buy/sell orders on Bybit
-- 🔒 Optional webhook signature validation
-- 🧪 Supports Bybit demo trading for safe testing
-- 📊 Supports Market and Limit orders
-- 🛡️ Stop loss and take profit support
-- 🔄 Position closing functionality
+- 🎯 Receives TradingView alert webhooks on `POST /webhook`
+- 🔒 Shared-token authentication: the `webhookToken` field is compared with `WEBHOOK_SECRET` in constant time (`crypto.timingSafeEqual`)
+- 🌐 Optional IP allow-list (`ALLOWED_IPS`, exact IPs or CIDR ranges) and per-IP rate limiting
+- 🔁 Processes signals one at a time per symbol
+- 📈 Closes the current position and opens a new one sized from the available balance
+- ⏱️ Waits for the closing order to fill over the private WebSocket and re-prices it on timeout
+- 🧪 Bybit testnet support
+
+## How it works
+
+1. `POST /webhook` passes the IP filter, rate limiter and token check, then answers `202 Accepted` right away.
+2. The signal goes into an in-memory queue per symbol, so signals for one symbol run one after another.
+3. All open orders for the symbol are cancelled (REST).
+4. If a position is open, a reduce-only limit order on the opposite side closes it at the signal price.
+5. The service waits up to 5 seconds for that order to fill, using the private WebSocket `order` stream. On timeout it cancels the order and places it again at the last traded price, until it fills.
+6. A new GTC limit order is placed in the signal direction at the signal price, sized at 99% of the available USDT balance divided by the price. The service does not wait for this order to fill.
+
+Orders are sent through the Bybit WebSocket Trade API (`order.create`). Cancels, prices, balance and positions use the REST API.
 
 ## Prerequisites
 
 - Node.js 22+ and npm
-- Bybit API credentials (API Key and Secret)
+- Bybit API key and secret (testnet or mainnet)
 - TradingView account with webhook alerts
 
 ## Setup
 
-1. **Clone and install dependencies:**
+1. **Install dependencies:**
 
    ```bash
-   npm install
+   npm ci
    ```
 
-2. **Configure environment variables:**
+2. **Create an env file** from one of the examples:
+
+   | Mode | Example file | Copy to | Start command |
+   |---|---|---|---|
+   | Production (mainnet) | `env.production.example` | `.env.production` | `npm run start:prod` |
+   | Testnet | `env.testnet.example` | `.env.testnet` | `npm run start:testnet` |
+   | Demo trading | `env.demo.example` | `.env.demo` | `npm run start:demo` |
 
    ```bash
-   # For production (default)
-   cp env.example .env
-   # Edit .env and add your mainnet API credentials
-   # Set BYBIT_DEMO_TRADING=false (or omit it)
-
-   # For demo trading (optional - for testing)
-   cp env.demo.example .env.demo
-   # Edit .env.demo and add your demo trading API credentials
-   # Set BYBIT_DEMO_TRADING=true
+   cp env.testnet.example .env.testnet
+   # then fill in BYBIT_API_KEY, BYBIT_API_SECRET and WEBHOOK_SECRET
    ```
 
-   **Note on Demo Trading:**
+   The file is chosen by `NODE_ENV` (`production`, `testnet`, `demo`). Without `NODE_ENV`, no file is loaded and only system environment variables are used.
 
-   - **Demo Trading**: Integrated within your main Bybit account, easier to set up
-   - Safe for testing without risking real funds
-   - API keys are generated from Demo Trading mode in your main account
+   In production the service exits on startup if `WEBHOOK_SECRET` is not set.
 
-   The service will automatically load:
-
-   - `.env` for production (default)
-   - `.env.demo` when `NODE_ENV=demo` or using `--demo` flag
-
-3. **Build the project:**
+3. **Build and run:**
 
    ```bash
    npm run build
+   npm run start:testnet
    ```
 
-4. **Run the service:**
-
-   **For production (default):**
-
-   ```bash
-   npm run dev          # Development mode with production (default)
-   npm start            # Production mode with production (default)
-   ```
-
-   **For demo trading:**
-
-   ```bash
-   npm run dev:demo     # Development mode with demo trading
-   npm run start:demo   # Production mode with demo trading
-   ```
-
-   Or set `NODE_ENV=demo`:
-
-   ```bash
-   NODE_ENV=demo npm start
-   ```
+   For development with auto-reload: `npm run dev:testnet` (also `dev:demo`, `dev:prod`).
 
 ## TradingView Webhook Setup
 
-1. In TradingView, create an alert
-2. Set the webhook URL to your server URL + `/webhook`:
-   - Production: `https://your-domain.com/webhook` (or `http://your-server-ip:PORT/webhook`)
-   - Make sure to use the actual server URL, not `localhost`
-3. **IMPORTANT**: Set `WEBHOOK_SECRET` in your `.env` file to secure your endpoint
-4. Use one of the ready-to-use templates from [TRADINGVIEW_TEMPLATES.md](./TRADINGVIEW_TEMPLATES.md) or use the following JSON format in the webhook message
-
-**Tip**: You can use [TradingView alert placeholders](https://www.tradingview.com/support/solutions/43000531021-how-to-use-a-variable-value-in-alert/) like `{{ticker}}`, `{{close}}`, `{{strategy.order.action}}`, etc. TradingView will automatically replace them with actual values before sending the webhook.
-
-**📋 Quick Start**: See [TRADINGVIEW_TEMPLATES.md](./TRADINGVIEW_TEMPLATES.md) for ready-to-use templates you can copy and paste!
-
-### Buy Order (Market)
+1. In TradingView, create an alert on your strategy or indicator.
+2. Set the webhook URL to your server URL + `/webhook`, for example `https://your-domain.com/webhook`.
+3. Put this JSON in the alert message:
 
 ```json
 {
+  "webhookToken": "your_webhook_secret",
   "symbol": "{{ticker}}",
   "side": "{{strategy.order.action}}",
-  "qty": "{{strategy.order.contracts}}",
-  "webhook_token": "your_webhook_secret_here"
+  "price": "{{close}}"
 }
 ```
 
-Or using standard format:
-
-```json
-{
-  "action": "buy",
-  "symbol": "BTCUSDT",
-  "quantity": 0.001,
-  "order_type": "Market",
-  "webhook_token": "your_webhook_secret_here"
-}
-```
-
-### Buy Order (Limit)
-
-```json
-{
-  "symbol": "{{ticker}}",
-  "side": "{{strategy.order.action}}",
-  "qty": "{{strategy.order.contracts}}",
-  "price": "{{close}}",
-  "webhook_token": "your_webhook_secret_here",
-  "limit_order_retry": {
-    "enabled": true,
-    "check_delay_ms": 5000,
-    "price_offset": 0.0001
-  }
-}
-```
-
-Or using standard format:
-
-```json
-{
-  "action": "buy",
-  "symbol": "BTCUSDT",
-  "quantity": 0.001,
-  "order_type": "Limit",
-  "price": 50000,
-  "stop_loss": 49000,
-  "take_profit": 51000,
-  "webhook_token": "your_webhook_secret_here"
-}
-```
-
-### Sell Order
-
-```json
-{
-  "action": "sell",
-  "symbol": "BTCUSDT",
-  "quantity": 0.001,
-  "order_type": "Market"
-}
-```
-
-### Close Position
-
-```json
-{
-  "action": "close",
-  "symbol": "BTCUSDT"
-}
-```
+TradingView replaces the [alert placeholders](https://www.tradingview.com/support/solutions/43000531021-how-to-use-a-variable-value-in-alert/) (`{{ticker}}`, `{{close}}`, `{{strategy.order.action}}` and others) with real values before it sends the request.
 
 ## Webhook Payload Fields
 
-### Required Fields
+| Field | Required | Description |
+|---|---|---|
+| `webhookToken` | yes, if `WEBHOOK_SECRET` is set | Must match `WEBHOOK_SECRET` |
+| `symbol` | yes | Bybit linear symbol, e.g. `BTCUSDT`. The TradingView perpetual suffix `.P` (`BTCUSDT.P`) is removed |
+| `side` | yes | `Buy` / `Sell` (case-insensitive) |
+| `price` | yes | Limit price for the orders and the price used for position sizing |
 
-- **symbol** (required): Trading pair symbol (e.g., `"BTCUSDT"`, `"ETHUSDT"`)
-- **side** or **action** (required): `"buy"`, `"sell"`, or `"close"`
-- **qty** or **quantity** (required for buy/sell): Order quantity
-- **webhook_token** (required if `WEBHOOK_SECRET` is set): Authentication token matching your `WEBHOOK_SECRET` value
-
-### Optional Trading Fields
-
-- **price** (optional, required for Limit orders): Limit price
-- **order_type** (optional): `"Market"` (default) or `"Limit"` (auto-detected if price is provided)
-- **stop_loss** (optional): Stop loss price
-- **take_profit** (optional): Take profit price
-- **limit_order_retry** (optional): Configuration for limit order retry logic
-  - **enabled** (boolean): Enable retry logic (default: true)
-  - **check_delay_ms** (number): Delay before checking if order filled (default: 5000ms)
-  - **price_offset** (number): Price offset as percentage (default: 0.0001 = 0.01%)
-
-## TradingView Alert Placeholders
-
-The service supports all TradingView alert placeholders. You can use these in your webhook JSON payload. Reference: [TradingView Alert Variables](https://www.tradingview.com/support/solutions/43000531021-how-to-use-a-variable-value-in-alert/)
-
-### Basic Price & Symbol Data
-
-- `{{ticker}}` - Ticker symbol (AAPL, BTCUSD, etc.) → Maps to `ticker` or `symbol`
-- `{{exchange}}` - Exchange name (NASDAQ, NYSE, CME, etc.) → Maps to `exchange`
-- `{{close}}` - Close price of the bar → Maps to `close` or `price`
-- `{{open}}` - Open price of the bar → Maps to `open`
-- `{{high}}` - High price of the bar → Maps to `high`
-- `{{low}}` - Low price of the bar → Maps to `low`
-- `{{volume}}` - Volume of the bar → Maps to `volume`
-- `{{time}}` - Time of the bar in UTC (yyyy-MM-ddTHH:mm:ssZ) → Maps to `time`
-- `{{timenow}}` - Current alert fire time (yyyy-MM-ddTHH:mm:ssZ) → Maps to `timenow`
-- `{{interval}}` - Chart timeframe/resolution → Maps to `interval`
-
-### Symbol Information
-
-- `{{syminfo.currency}}` - Currency code ("EUR", "USD", etc.) → Maps to `syminfo.currency`
-- `{{syminfo.basecurrency}}` - Base currency for currency pairs → Maps to `syminfo.basecurrency`
-
-### Indicator Plot Values
-
-- `{{plot_0}}` through `{{plot_19}}` - Indicator output series (up to 20 plots) → Maps to `plot_0` through `plot_19`
-
-**Example:**
-```json
-{
-  "symbol": "{{ticker}}",
-  "action": "buy",
-  "quantity": "{{plot_0}}",
-  "price": "{{close}}",
-  "webhook_token": "your_secret"
-}
-```
-
-### Strategy Placeholders (Strategy Alerts Only)
-
-These placeholders are only available when creating alerts on TradingView strategies:
-
-- `{{strategy.position_size}}` - Current position size → Maps to `strategy.position_size`
-- `{{strategy.order.action}}` - Order action ("buy" or "sell") → Maps to `strategy.order.action` or `side`
-- `{{strategy.order.contracts}}` - Number of contracts → Maps to `strategy.order.contracts` or `qty`
-- `{{strategy.order.price}}` - Execution price → Maps to `strategy.order.price` or `price`
-- `{{strategy.order.id}}` - Order ID → Maps to `strategy.order.id`
-- `{{strategy.order.comment}}` - Order comment → Maps to `strategy.order.comment`
-- `{{strategy.order.alert_message}}` - Alert message from Pine code → Maps to `strategy.order.alert_message`
-- `{{strategy.market_position}}` - Current position ("long", "flat", "short") → Maps to `strategy.market_position`
-- `{{strategy.market_position_size}}` - Absolute position size → Maps to `strategy.market_position_size`
-- `{{strategy.prev_market_position}}` - Previous position → Maps to `strategy.prev_market_position`
-- `{{strategy.prev_market_position_size}}` - Previous absolute position size → Maps to `strategy.prev_market_position_size`
-
-**Example Strategy Alert:**
-```json
-{
-  "symbol": "{{ticker}}",
-  "side": "{{strategy.order.action}}",
-  "qty": "{{strategy.order.contracts}}",
-  "price": "{{strategy.order.price}}",
-  "webhook_token": "your_secret"
-}
-```
-
-### Using TradingView Placeholders
-
-All TradingView placeholders are automatically parsed and available in the webhook payload. The service will:
-
-1. **Parse placeholders**: TradingView replaces placeholders with actual values before sending
-2. **Map to fields**: Common placeholders are automatically mapped:
-   - `{{ticker}}` → `symbol`
-   - `{{strategy.order.action}}` → `side` or `action`
-   - `{{strategy.order.contracts}}` → `qty` or `quantity`
-   - `{{close}}` → `price` (if provided)
-3. **Preserve all data**: All placeholder values are preserved in the payload for logging/debugging
-
-**Note**: TradingView placeholders are replaced with actual values by TradingView before the webhook is sent. You'll receive the actual values, not the placeholder strings.
+Other fields are ignored. Order quantity is always calculated from the balance; the webhook does not set quantity, order type, stop loss or take profit.
 
 ## API Endpoints
 
-### Health Check
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/` | Health check, returns `{ "status": "ok", ... }` |
+| `POST` | `/webhook` | TradingView webhook (see above) |
+| `GET` | `/account/funding-summary?coin=USDT&fullHistory=false` | Deposits, withdrawals and balance summary for a coin, read from Bybit |
+| `GET` | `/api-docs` | Swagger UI. Hidden (404) in production unless `ALLOWED_ORIGINS` is set |
 
-```
-GET /health
-```
-
-Returns server status and configuration.
-
-### Webhook
-
-```
-POST /webhook
-```
-
-Receives TradingView webhooks and executes trades.
+Rate limits per IP: 100 requests/min for `/webhook`, 6/min for `/account/funding-summary`, 300/min for `/`.
 
 ## Security
 
-⚠️ **CRITICAL**: Without `WEBHOOK_SECRET` configured, anyone who knows your server URL can trigger trades!
+⚠️ **Without `WEBHOOK_SECRET`, anyone who knows your server URL can trigger trades.** Only demo mode runs without it.
 
-### Security Model & Token Interception Risk
+- **Token:** TradingView cannot sign requests, so the secret travels inside the request body. Anyone who intercepts the webhook request can read the token, so the endpoint must be served over HTTPS. The service itself does not enforce HTTPS; put it behind a platform or reverse proxy that terminates TLS (Render, nginx, Cloudflare).
+- **Generating a secret:**
 
-**Your concern is valid**: If someone intercepts your TradingView webhook request, they could see the token. However, here's the security model:
+  ```
+  # Example only: generate your own secret, e.g. openssl rand -hex 32
+  WEBHOOK_SECRET=your_webhook_secret
+  ```
 
-#### Protection Layers:
-
-1. **HTTPS Encryption (MOST IMPORTANT)** 🔒
-   - **Always use HTTPS in production** - this encrypts the entire request in transit
-   - Without HTTPS, anyone on the network can intercept and read your token
-   - Use a reverse proxy (nginx, Cloudflare, etc.) with SSL/TLS certificates
-   - **This is the primary protection against token interception**
-
-2. **Webhook Token Authentication** 🔑
-   - Prevents unauthorized access if someone discovers your webhook URL
-   - Protects against random attackers who don't have the token
-   - **Set `WEBHOOK_SECRET` in your `.env` file**:
-     ```
-     # Example only: generate your own secret, e.g. openssl rand -hex 32
-     WEBHOOK_SECRET=your_webhook_secret
-     ```
-
-3. **Network Security** 🌐
-   - Use a firewall to restrict access to your server
-   - Consider using a VPN or private network
-   - Monitor webhook logs for suspicious activity
-
-### Webhook Authentication Setup
-
-1. **Set `WEBHOOK_SECRET` in your `.env` file**:
-   ```
-   # Example only: generate your own secret, e.g. openssl rand -hex 32
-   WEBHOOK_SECRET=your_webhook_secret
-   ```
-
-2. **Include the token in your TradingView webhook payload**:
-   ```json
-   {
-     "symbol": "{{ticker}}",
-     "side": "{{strategy.order.action}}",
-     "qty": "{{strategy.order.contracts}}",
-     "price": "{{close}}",
-     "webhook_token": "your_webhook_secret",
-     "limit_order_retry": {
-       "enabled": true,
-       "check_delay_ms": 5000,
-       "price_offset": 0.0001
-     }
-   }
-   ```
-
-3. **The server will validate the token** and reject requests without a valid token.
-
-### Security Best Practices Summary
-
-✅ **DO:**
-- Use HTTPS in production (SSL/TLS encryption)
-- Set `WEBHOOK_SECRET` and include it in webhook payloads
-- Test with `BYBIT_DEMO_TRADING=true` before live trading
-- Monitor webhook logs for suspicious activity
-- Use a firewall to restrict server access
-- Never commit your `.env` file to version control
-
-❌ **DON'T:**
-- Don't use HTTP in production (requests are unencrypted)
-- Don't expose your webhook URL publicly
-- Don't share your `WEBHOOK_SECRET` with anyone
-- Don't use the same token for multiple services
-- Don't skip HTTPS - this is your primary protection
-
-### Understanding the Risk
-
-**If someone intercepts your request:**
-- **With HTTPS**: They can't read the token (encrypted in transit) ✅
-- **Without HTTPS**: They can see the token in plain text ❌
-
-**Bottom line**: Always use HTTPS in production. The token provides protection against URL discovery attacks, but HTTPS protects against network interception.
+- **IP allow-list:** set `ALLOWED_IPS` to TradingView's webhook IP addresses (comma-separated IPs or CIDR ranges). Filtering applies in production only; it is skipped in demo and testnet mode.
+- **Logs:** fields such as `apiKey`, `apiSecret`, `webhookToken`, `secret` and `token` are replaced with `***REDACTED***` before logging.
+- **Production errors:** error responses return a generic message without internal details.
+- Never commit `.env*` files (they are in `.gitignore`).
 
 ## Environment Modes
 
-The service supports two modes:
-
-1. **Production** (default): Uses `https://api.bybit.com`
-
-   - Set `BYBIT_DEMO_TRADING=false` (or omit it)
-   - Uses your mainnet API keys
-
-2. **Demo Trading** (recommended for testing): Uses `https://api-demo.bybit.com`
-   - Set `BYBIT_DEMO_TRADING=true`
-   - Uses demo trading API keys from your main account
-   - Integrated within your main Bybit account
-   - Safe for testing without risking real funds
+1. **Production** (`NODE_ENV=production`): Bybit mainnet.
+2. **Testnet** (`NODE_ENV=testnet`, `BYBIT_TESTNET=true`): Bybit testnet, keys from [testnet.bybit.com](https://testnet.bybit.com/app/user/api-management). Recommended for testing.
+3. **Demo trading** (`NODE_ENV=demo`, `BYBIT_DEMO_TRADING=true`): Bybit demo trading. REST calls go to the demo environment, but order placement is refused, because the Bybit WebSocket Trade API does not support demo trading. Use testnet to test the full flow.
 
 ## Development
 
 ```bash
-# Watch mode (auto-rebuild on changes)
-npm run watch
-
-# Development mode (auto-reload on changes)
-npm run dev
+npm run watch        # rebuild on changes
+npm run dev:testnet  # run with auto-reload
+npm run lint
+npm run typecheck
 ```
 
 ### Tests
@@ -401,23 +146,38 @@ npm run check           # lint + typecheck + tests
 
 The tests cover:
 
-- webhook payload validation (symbol, side, quantity, price, order type)
-- webhook secret check in `authenticateMiddleware`, including demo mode without a secret
+- webhook field validation (symbol, side, quantity, price, order type)
+- the webhook token check in `authenticateMiddleware`, including demo mode without a secret
 - order preparation: symbol normalization, quantity truncation, side mapping
 - position sizing from the available balance
 - order placement and cancellation, including exchange errors
-- the webhook flow: cancel open orders, close the current position, open a new one, and re-place the closing order at the current price after a fill timeout
+- the processing flow: cancel open orders, close the current position, open a new one, and re-place the closing order at the current price after a fill timeout
+
+Not covered yet: the per-symbol queue (`symbolQueueCoordinator`), the Bybit WebSocket client, the IP filter and the HTTP routes.
 
 CI (`.github/workflows/ci.yml`) runs typecheck, lint, build and tests on every push to `main` and on pull requests.
+
+## Known Limitations
+
+- **In-memory queue.** Pending signals live in process memory and are lost on restart or crash.
+- **No idempotency.** Orders are sent without an `orderLinkId` and there is no deduplication key, so a duplicated webhook places duplicate orders.
+- **Validation after `202`.** The webhook answers `202` before the payload is validated. An invalid payload is only reported in the logs, and open orders for the symbol may already be cancelled by then.
+- **No REST fallback for orders.** Orders go through the WebSocket Trade API only. If the WebSocket is down, orders fail. Reconnection gives up after 5 attempts.
+- **Unbounded re-pricing.** The closing order is re-placed at the last price until it fills, with no attempt limit and the original quantity.
+- **New position order is not tracked.** It stays open as a GTC limit order until it fills or the next signal for the symbol cancels it.
+- **Fixed sizing.** Every new position uses 99% of the available USDT balance; there is no per-signal size, stop loss or take profit.
+- **Demo trading cannot place orders** (see Environment Modes).
+- **`/account/funding-summary` is not authenticated.** It has no token or IP check, only a rate limit.
+- **No metrics or alerts.** Observability is limited to console logs.
+- **HTTPS is not enforced by the service itself.**
 
 ## Important Notes
 
 ⚠️ **Risk Warning**: Trading cryptocurrencies involves substantial risk. This service executes trades automatically based on webhook signals. Always:
 
-- Test thoroughly with demo trading first
-- Start with small position sizes
+- Test thoroughly on testnet first
+- Start with a small balance
 - Monitor the service closely
-- Use proper risk management (stop losses, position sizing)
 - Never risk more than you can afford to lose
 
 ## License
