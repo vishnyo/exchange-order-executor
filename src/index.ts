@@ -217,7 +217,7 @@ app.listen(PORT, () => {
     (process.env.ALLOWED_ORIGINS === undefined ||
       process.env.ALLOWED_ORIGINS.trim() === "");
 
-  logger.info("TradingView-Bybit Bot started", {
+  logger.info("Exchange Order Executor started", {
     port: PORT,
     mode: isDemoTrading ? TradingMode.Demo : TradingMode.Production,
     webhookEndpoint: `${serverUrl}/webhook`,

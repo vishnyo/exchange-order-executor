@@ -1,7 +1,7 @@
 {
-  "name": "tradingview-bybit-bot",
+  "name": "exchange-order-executor",
   "version": "1.0.0",
-  "description": "TradingView webhook bot that executes trades on Bybit",
+  "description": "TradingView webhook service that executes orders on Bybit",
   "main": "dist/index.js",
   "scripts": {
     "build": "npm install && tsc && tsc-alias",
@@ -32,7 +32,7 @@
     "bybit",
     "webhook",
     "trading",
-    "bot"
+    "order-execution"
   ],
   "author": "",
   "license": "MIT",

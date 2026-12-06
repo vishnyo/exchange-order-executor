@@ -13,9 +13,9 @@ export function getSwaggerDefinition() {
   const swaggerDefinition = {
     openapi: "3.0.0",
     info: {
-      title: "TradingView-Bybit Bot API",
+      title: "Exchange Order Executor API",
       version: "1.0.0",
-      description: `API documentation for TradingView webhook bot that executes trades on Bybit.\n\n**Current Environment: ${environment}**\n\n⚠️ **Warning**: You are currently connected to ${environmentDescription}. All trades will be executed on ${
+      description: `API documentation for the TradingView webhook service that executes orders on Bybit.\n\n**Current Environment: ${environment}**\n\n⚠️ **Warning**: You are currently connected to ${environmentDescription}. All trades will be executed on ${
         environment === "PRODUCTION" ? "mainnet" : environment.toLowerCase()
       }.`,
       contact: {

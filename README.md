@@ -1,6 +1,6 @@
-# TradingView-Bybit Bot
+# Exchange Order Executor
 
-A Node.js/TypeScript webhook bot that receives trading signals from TradingView and executes trades on Bybit.
+A Node.js/TypeScript webhook service that receives trading signals from TradingView and executes orders on Bybit.
 
 ## Features
 
@@ -46,7 +46,7 @@ A Node.js/TypeScript webhook bot that receives trading signals from TradingView 
    - Safe for testing without risking real funds
    - API keys are generated from Demo Trading mode in your main account
 
-   The bot will automatically load:
+   The service will automatically load:
 
    - `.env` for production (default)
    - `.env.demo` when `NODE_ENV=demo` or using `--demo` flag
@@ -57,7 +57,7 @@ A Node.js/TypeScript webhook bot that receives trading signals from TradingView 
    npm run build
    ```
 
-4. **Run the bot:**
+4. **Run the service:**
 
    **For production (default):**
 
@@ -189,7 +189,7 @@ Or using standard format:
 
 ## TradingView Alert Placeholders
 
-The bot supports all TradingView alert placeholders. You can use these in your webhook JSON payload. Reference: [TradingView Alert Variables](https://www.tradingview.com/support/solutions/43000531021-how-to-use-a-variable-value-in-alert/)
+The service supports all TradingView alert placeholders. You can use these in your webhook JSON payload. Reference: [TradingView Alert Variables](https://www.tradingview.com/support/solutions/43000531021-how-to-use-a-variable-value-in-alert/)
 
 ### Basic Price & Symbol Data
 
@@ -253,7 +253,7 @@ These placeholders are only available when creating alerts on TradingView strate
 
 ### Using TradingView Placeholders
 
-All TradingView placeholders are automatically parsed and available in the webhook payload. The bot will:
+All TradingView placeholders are automatically parsed and available in the webhook payload. The service will:
 
 1. **Parse placeholders**: TradingView replaces placeholders with actual values before sending
 2. **Map to fields**: Common placeholders are automatically mapped:
@@ -366,7 +366,7 @@ Receives TradingView webhooks and executes trades.
 
 ## Environment Modes
 
-The bot supports two modes:
+The service supports two modes:
 
 1. **Production** (default): Uses `https://api.bybit.com`
 
@@ -391,11 +391,11 @@ npm run dev
 
 ## Important Notes
 
-⚠️ **Risk Warning**: Trading cryptocurrencies involves substantial risk. This bot executes trades automatically based on webhook signals. Always:
+⚠️ **Risk Warning**: Trading cryptocurrencies involves substantial risk. This service executes trades automatically based on webhook signals. Always:
 
 - Test thoroughly with demo trading first
 - Start with small position sizes
-- Monitor your bot closely
+- Monitor the service closely
 - Use proper risk management (stop losses, position sizing)
 - Never risk more than you can afford to lose
 

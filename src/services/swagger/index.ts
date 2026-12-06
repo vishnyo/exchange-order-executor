@@ -78,7 +78,7 @@ export function setupSwagger(app: Express): void {
         margin-left: 10px;
       }
     `,
-      customSiteTitle: `TradingView-Bybit Bot API - ${environment}`,
+      customSiteTitle: `Exchange Order Executor API - ${environment}`,
       swaggerOptions: {
         persistAuthorization: true,
         displayRequestDuration: true,
