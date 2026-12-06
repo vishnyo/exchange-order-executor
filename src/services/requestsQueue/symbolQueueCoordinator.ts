@@ -1,6 +1,7 @@
 import { LogLevel, WebhookPayload } from "src/types";
 import { logWithContext } from "src/services/logger/logger";
 import { processWebhookRequest } from "src/services/webhookProcessor/webhookProcessor";
+import { normalizeSymbol } from "src/utils/utils";
 
 /**
  * Symbol-based queue coordinator
@@ -19,15 +20,16 @@ class SymbolQueueCoordinator {
   private processingLocks = new Map<string, boolean>();
 
   /**
-   * Queue a request for processing (processes one after another per symbol)
+   * Queue a request for processing (processes one after another per symbol).
+   * The symbol is normalized first, so "BTCUSDT.P" and "BTCUSDT" share one queue.
    */
   async queue(data: WebhookPayload): Promise<void> {
-    const symbol = data.symbol;
+    const symbol = normalizeSymbol(data.symbol);
 
     if (!this.symbolQueues.has(symbol)) {
       this.symbolQueues.set(symbol, []);
     }
-    this.symbolQueues.get(symbol)!.push({ data });
+    this.symbolQueues.get(symbol)!.push({ data: { ...data, symbol } });
 
     logWithContext(LogLevel.Info, "Request added to symbol queue", {
       symbol,
