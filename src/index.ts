@@ -93,9 +93,6 @@ setupSwagger(app);
 // Root path - health check endpoint
 app.get("/", healthCheckRateLimiter, healthCheckHandler);
 
-// Enforce HTTPS in production (applies to all routes after this point)
-// app.use(enforceHttps);
-
 const isDemoTrading = getIsDemoTrading();
 const isTestnet = getIsTestnet();
 
