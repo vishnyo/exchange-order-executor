@@ -97,7 +97,7 @@ Other fields are ignored. Order quantity is always calculated from the balance; 
 |---|---|---|
 | `GET` | `/` | Health check, returns `{ "status": "ok", ... }` |
 | `POST` | `/webhook` | TradingView webhook (see above) |
-| `GET` | `/account/funding-summary?coin=USDT&fullHistory=false` | Deposits, withdrawals and balance summary for a coin, read from Bybit |
+| `GET` | `/account/funding-summary?coin=USDT&fullHistory=false` | Deposits, withdrawals and balance summary for a coin, read from Bybit. Requires `Authorization: Bearer <WEBHOOK_SECRET>` |
 | `GET` | `/api-docs` | Swagger UI. Hidden (404) in production unless `ALLOWED_ORIGINS` is set |
 
 Rate limits per IP: 100 requests/min for `/webhook`, 6/min for `/account/funding-summary`, 300/min for `/`.
@@ -114,6 +114,7 @@ Rate limits per IP: 100 requests/min for `/webhook`, 6/min for `/account/funding
   WEBHOOK_SECRET=your_webhook_secret
   ```
 
+- **Account endpoint:** `/account/funding-summary` uses the same secret, sent as a header: `Authorization: Bearer <WEBHOOK_SECRET>`. As with the webhook, demo mode without a secret lets requests through.
 - **IP allow-list:** set `ALLOWED_IPS` to TradingView's webhook IP addresses (comma-separated IPs or CIDR ranges). Filtering applies in production only; it is skipped in demo and testnet mode.
 - **Logs:** fields such as `apiKey`, `apiSecret`, `webhookToken`, `secret` and `token` are replaced with `***REDACTED***` before logging.
 - **Production errors:** error responses return a generic message without internal details.
@@ -147,7 +148,7 @@ npm run check           # lint + typecheck + tests
 The tests cover:
 
 - webhook field validation (symbol, side, quantity, price, order type)
-- the webhook token check in `authenticateMiddleware`, including demo mode without a secret
+- the webhook token check in `authenticateMiddleware` and the bearer token check for `/account/funding-summary`, including demo mode without a secret
 - order preparation: symbol normalization, quantity truncation, side mapping
 - position sizing from the available balance
 - order placement and cancellation, including exchange errors
@@ -167,7 +168,6 @@ CI (`.github/workflows/ci.yml`) runs typecheck, lint, build and tests on every p
 - **New position order is not tracked.** It stays open as a GTC limit order until it fills or the next signal for the symbol cancels it.
 - **Fixed sizing.** Every new position uses 99% of the available USDT balance; there is no per-signal size, stop loss or take profit.
 - **Demo trading cannot place orders** (see Environment Modes).
-- **`/account/funding-summary` is not authenticated.** It has no token or IP check, only a rate limit.
 - **No metrics or alerts.** Observability is limited to console logs.
 - **HTTPS is not enforced by the service itself.**
 

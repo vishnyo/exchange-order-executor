@@ -33,66 +33,91 @@ export interface WebhookAuthResult {
 }
 
 /**
- * Validate webhook using token authentication (webhookToken in body)
+ * Compare a request token with WEBHOOK_SECRET
  */
-function validateTokenAuth(data: { webhookToken?: string }): boolean {
+function isValidToken(token: unknown): boolean {
   const WEBHOOK_SECRET = getWebhookSecret();
   if (!WEBHOOK_SECRET) {
     return false;
   }
 
-  const bodyToken = data?.webhookToken;
-  if (!bodyToken) {
+  if (typeof token !== "string" || !token) {
     return false;
   }
 
-  return safeCompare(bodyToken, WEBHOOK_SECRET);
+  return safeCompare(token, WEBHOOK_SECRET);
 }
 
-export function authenticateMiddleware(
-  req: Request,
-  res: Response,
-  next: NextFunction
-): void {
-  // In demo mode, allow requests without authentication if no secret is set
-  if (getIsDemoTrading() && !getWebhookSecret()) {
-    logWithContext(
-      LogLevel.Info,
-      "Webhook authenticated (demo mode, no secret)"
-    );
-    next();
-    return;
-  }
+/**
+ * Build a middleware that checks a token taken from the request against WEBHOOK_SECRET
+ */
+function createTokenAuthMiddleware(
+  getToken: (req: Request) => unknown,
+  tokenName: string
+) {
+  return function tokenAuthMiddleware(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): void {
+    // In demo mode, allow requests without authentication if no secret is set
+    if (getIsDemoTrading() && !getWebhookSecret()) {
+      logWithContext(
+        LogLevel.Info,
+        "Request authenticated (demo mode, no secret)"
+      );
+      next();
+      return;
+    }
 
-  // Validate token authentication
-  if (getWebhookSecret()) {
-    try {
-      const body = req.body;
-      if (validateTokenAuth(body)) {
-        logWithContext(LogLevel.Info, "Webhook authenticated");
-        next();
+    // Validate token authentication
+    if (getWebhookSecret()) {
+      try {
+        if (isValidToken(getToken(req))) {
+          logWithContext(LogLevel.Info, "Request authenticated");
+          next();
+          return;
+        }
+      } catch {
+        logWithContext(LogLevel.Error, "Invalid request, can't validate token");
+        res
+          .status(401)
+          .json(createErrorResponse(WebhookValidationError.INVALID_SECRET));
         return;
       }
-    } catch {
-      logWithContext(LogLevel.Error, "Invalid JSON body, can't validate token");
+    }
+
+    // Authentication failed
+    if (getWebhookSecret()) {
+      logWithContext(LogLevel.Error, `Missing or invalid ${tokenName}`);
       res
         .status(401)
         .json(createErrorResponse(WebhookValidationError.INVALID_SECRET));
       return;
     }
-  }
 
-  // Authentication failed
-  if (getWebhookSecret()) {
-    logWithContext(LogLevel.Error, "Missing or invalid webhookToken");
+    logWithContext(LogLevel.Error, "No authentication method configured");
     res
       .status(401)
       .json(createErrorResponse(WebhookValidationError.INVALID_SECRET));
-    return;
-  }
-
-  logWithContext(LogLevel.Error, "No authentication method configured");
-  res
-    .status(401)
-    .json(createErrorResponse(WebhookValidationError.INVALID_SECRET));
+  };
 }
+
+/**
+ * Webhook authentication: token in the JSON body (`webhookToken`)
+ */
+export const authenticateMiddleware = createTokenAuthMiddleware(
+  (req) => req.body?.webhookToken,
+  "webhookToken"
+);
+
+/**
+ * API authentication for non-webhook endpoints: `Authorization: Bearer <WEBHOOK_SECRET>`
+ */
+export const authenticateBearerMiddleware = createTokenAuthMiddleware((req) => {
+  const header = req.headers.authorization;
+  if (typeof header !== "string" || !header.startsWith("Bearer ")) {
+    return undefined;
+  }
+  return header.slice("Bearer ".length).trim();
+}, "Authorization bearer token");

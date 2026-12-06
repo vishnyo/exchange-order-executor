@@ -8,8 +8,16 @@
  *
  *       By default only the **last ~12 months** of deposits/withdrawals are summed (rate limits).
  *       Use `fullHistory=true` for a full scan from 2018 (slow).
+ *       Requires the header `Authorization: Bearer <WEBHOOK_SECRET>`.
  *     tags: [Account]
  *     parameters:
+ *       - in: header
+ *         name: Authorization
+ *         required: true
+ *         schema:
+ *           type: string
+ *           example: Bearer your_webhook_secret
+ *         description: Bearer token equal to WEBHOOK_SECRET
  *       - in: query
  *         name: coin
  *         schema:
@@ -57,6 +65,8 @@
  *                       type: string
  *       400:
  *         description: Invalid coin query parameter
+ *       401:
+ *         description: Missing or invalid bearer token
  *       500:
  *         description: Bybit API or internal error
  */

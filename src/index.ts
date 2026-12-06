@@ -11,7 +11,11 @@ import {
 import { WebhookPayload, LogLevel, TradingMode } from "src/types";
 import { loadEnvironment } from "src/utils/envLoader";
 import { setupNodeProcessHandlers } from "src/utils/nodeProcessHandlers";
-import { ipFilteringMiddleware, authenticateMiddleware } from "src/middlewares";
+import {
+  ipFilteringMiddleware,
+  authenticateMiddleware,
+  authenticateBearerMiddleware,
+} from "src/middlewares";
 import { enforceHttps } from "src/utils/httpsEnforcement";
 import { corsMiddleware } from "src/utils/cors";
 import { getIsDemoTrading, getIsTestnet, isProduction } from "src/utils/env";
@@ -178,6 +182,7 @@ app.post(
 app.get(
   "/account/funding-summary",
   accountFundingRateLimiter,
+  authenticateBearerMiddleware,
   async (req: Request, res: Response) => {
     const coin = parseFundingSummaryCoin(req.query.coin);
     if (!coin) {
