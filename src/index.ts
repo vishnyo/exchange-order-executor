@@ -16,7 +16,6 @@ import {
   authenticateMiddleware,
   authenticateBearerMiddleware,
 } from "src/middlewares";
-import { enforceHttps } from "src/utils/httpsEnforcement";
 import { corsMiddleware } from "src/utils/cors";
 import { getIsDemoTrading, getIsTestnet, isProduction } from "src/utils/env";
 import { healthCheckHandler } from "src/utils/healthCheck";

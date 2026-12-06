@@ -31,14 +31,14 @@ export function setupSwagger(app: Express): void {
   // Check if Swagger should be disabled
   if (isSwaggerDisabled()) {
     // Hide Swagger endpoints (return 404 to make it less obvious)
-    app.get("/api-docs.json", (req: Request, res: Response) => {
+    app.get("/api-docs.json", (_req: Request, res: Response) => {
       res.status(404).json({
         status: "error",
         message: "Not found",
       });
     });
 
-    app.use("/api-docs", (req: Request, res: Response) => {
+    app.use("/api-docs", (_req: Request, res: Response) => {
       res.status(404).json({
         status: "error",
         message: "Not found",
@@ -59,7 +59,7 @@ export function setupSwagger(app: Express): void {
   const swaggerSpec = getSwaggerDefinition();
 
   // Swagger JSON endpoint
-  app.get("/api-docs.json", (req, res) => {
+  app.get("/api-docs.json", (_req, res) => {
     res.setHeader("Content-Type", "application/json");
     res.send(swaggerSpec);
   });

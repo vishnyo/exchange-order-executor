@@ -23,13 +23,8 @@ async function exampleDataCleanup() {
 
 // Example 3: Task that might throw errors
 async function exampleSyncTask() {
-  try {
-    logWithContext(LogLevel.Info, "Syncing data");
-    // Your sync logic here
-  } catch (error) {
-    // Errors are automatically caught and logged by the scheduler
-    throw error;
-  }
+  logWithContext(LogLevel.Info, "Syncing data");
+  // Your sync logic here. Errors thrown here are caught and logged by the scheduler.
 }
 
 // Register tasks

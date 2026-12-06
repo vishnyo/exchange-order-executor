@@ -1,9 +1,4 @@
-import type {
-  PlaceOrderParams,
-  OrderResult,
-  Order,
-  LimitOrder,
-} from "src/types";
+import type { OrderResult, Order, LimitOrder } from "src/types";
 import { LogLevel } from "src/services/logger/logger.types";
 import { logWithContext } from "src/services/logger/logger";
 import { bybitWebsocketClient } from "src/index";
