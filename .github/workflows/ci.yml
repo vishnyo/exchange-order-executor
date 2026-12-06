@@ -14,9 +14,9 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version-file: .nvmrc
+          cache: npm
 
-      # package-lock.json is not committed (see .gitignore)
-      - run: npm install --no-audit --no-fund
+      - run: npm ci
 
       - run: npm run typecheck
       - run: npm run lint
