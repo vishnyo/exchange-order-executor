@@ -22,17 +22,30 @@ import type {
   AccountOrderV5,
 } from "bybit-api";
 
+interface OrderFillResult {
+  filled: boolean;
+  orderStatus: OrderStatusV5;
+  filledPrice?: number;
+  data?: unknown;
+}
+
 interface OrderFillPromise {
-  resolve: (result: {
-    filled: boolean;
-    orderStatus: OrderStatusV5;
-    filledPrice?: number;
-    data?: unknown;
-  }) => void;
+  resolve: (result: OrderFillResult) => void;
   reject: (error: Error) => void;
   timeout: NodeJS.Timeout;
   lastOrderState?: WSAccountOrderV5;
 }
+
+/** Thrown by waitForOrderFill when the order does not reach a final status in time */
+export class OrderFillTimeoutError extends Error {
+  constructor(orderId: string) {
+    super(`Timeout of waiting for order ${orderId} to fill`);
+    this.name = "OrderFillTimeoutError";
+  }
+}
+
+/** How many final order events to keep for waiters that start after the event */
+const RECENT_ORDER_EVENTS_LIMIT = 200;
 
 export class BybitWebsocketClient {
   private wsClient: WebsocketClient | null = null;
@@ -52,6 +65,9 @@ export class BybitWebsocketClient {
   private testnet: boolean;
   // Track pending orders waiting to be filled: orderId -> promise resolver
   private pendingOrderFills: Map<string, OrderFillPromise> = new Map();
+  // Final order events that arrived before anyone waited for them: orderId -> result.
+  // The fill can come over the private stream before order.create responds.
+  private recentOrderEvents: Map<string, OrderFillResult> = new Map();
   // REST client for market data (public endpoints don't require auth, but we keep it consistent)
   private restClient: RestClientV5;
 
@@ -269,17 +285,15 @@ export class BybitWebsocketClient {
         if (!orderId) continue;
 
         const pendingFill = this.pendingOrderFills.get(orderId);
-        if (!pendingFill) {
-          continue; // No one is waiting for this order
-        }
-
         const orderStatus = order.orderStatus;
 
         const isFilled = orderStatus === "Filled";
         const isCancelled = orderStatus === "Cancelled";
         const isRejected = orderStatus === "Rejected";
 
-        pendingFill.lastOrderState = order;
+        if (pendingFill) {
+          pendingFill.lastOrderState = order;
+        }
 
         // Extract filled price if available
         let filledPrice: number | undefined;
@@ -295,16 +309,24 @@ export class BybitWebsocketClient {
 
         // Resolve the promise if order is filled, cancelled, or rejected
         if (isFilled || isCancelled || isRejected) {
-          clearTimeout(pendingFill.timeout);
-          this.pendingOrderFills.delete(orderId);
-
-          pendingFill.resolve({
+          const result: OrderFillResult = {
             filled: isFilled,
             orderStatus: orderStatus,
             filledPrice:
               filledPrice && filledPrice > 0 ? filledPrice : undefined,
             data: order,
-          });
+          };
+
+          if (!pendingFill) {
+            // Nobody is waiting yet: keep the event for a later waitForOrderFill
+            this.rememberOrderEvent(orderId, result);
+            continue;
+          }
+
+          clearTimeout(pendingFill.timeout);
+          this.pendingOrderFills.delete(orderId);
+
+          pendingFill.resolve(result);
 
           logWithContext(LogLevel.Info, "Order status update via WebSocket", {
             orderId,
@@ -520,7 +542,7 @@ export class BybitWebsocketClient {
     }
 
     this.reconnectAttempts++;
-    const delay = this.reconnectDelay * this.reconnectAttempts; // Exponential backoff
+    const delay = this.reconnectDelay * this.reconnectAttempts; // Linear backoff: 5s, 10s, 15s...
 
     logWithContext(LogLevel.Info, "WebSocket: Scheduling reconnection", {
       attempt: this.reconnectAttempts,
@@ -679,6 +701,18 @@ export class BybitWebsocketClient {
     }
   }
 
+  private rememberOrderEvent(orderId: string, result: OrderFillResult): void {
+    this.recentOrderEvents.delete(orderId);
+    this.recentOrderEvents.set(orderId, result);
+
+    if (this.recentOrderEvents.size > RECENT_ORDER_EVENTS_LIMIT) {
+      const oldestOrderId = this.recentOrderEvents.keys().next().value;
+      if (oldestOrderId !== undefined) {
+        this.recentOrderEvents.delete(oldestOrderId);
+      }
+    }
+  }
+
   async waitForOrderFill(
     orderId: string,
     options: {
@@ -692,6 +726,22 @@ export class BybitWebsocketClient {
     const { timeoutMs = 5000 } = options; // Default 5 seconds
 
     return new Promise((resolve, reject) => {
+      // The final event may have arrived before we started waiting
+      const earlyResult = this.recentOrderEvents.get(orderId);
+      if (earlyResult) {
+        this.recentOrderEvents.delete(orderId);
+        logWithContext(
+          LogLevel.Info,
+          "Order reached final status before wait",
+          {
+            orderId,
+            orderStatus: earlyResult.orderStatus,
+          }
+        );
+        resolve(earlyResult);
+        return;
+      }
+
       // Check if already waiting for this order
       if (this.pendingOrderFills.has(orderId)) {
         reject(new Error(`Already waiting for order ${orderId}`));
@@ -704,7 +754,7 @@ export class BybitWebsocketClient {
         logWithContext(LogLevel.Warn, "Timeout of waiting for order to fill", {
           orderId,
         });
-        reject(new Error("Timeout of waiting for order to fill"));
+        reject(new OrderFillTimeoutError(orderId));
       }, timeoutMs);
 
       // Store the promise resolver
