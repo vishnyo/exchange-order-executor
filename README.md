@@ -304,7 +304,8 @@ Receives TradingView webhooks and executes trades.
    - Protects against random attackers who don't have the token
    - **Set `WEBHOOK_SECRET` in your `.env` file**:
      ```
-     WEBHOOK_SECRET=***REMOVED***
+     # Example only: generate your own secret, e.g. openssl rand -hex 32
+     WEBHOOK_SECRET=your_webhook_secret
      ```
 
 3. **Network Security** 🌐
@@ -316,7 +317,8 @@ Receives TradingView webhooks and executes trades.
 
 1. **Set `WEBHOOK_SECRET` in your `.env` file**:
    ```
-   WEBHOOK_SECRET=***REMOVED***
+   # Example only: generate your own secret, e.g. openssl rand -hex 32
+   WEBHOOK_SECRET=your_webhook_secret
    ```
 
 2. **Include the token in your TradingView webhook payload**:
@@ -326,7 +328,7 @@ Receives TradingView webhooks and executes trades.
      "side": "{{strategy.order.action}}",
      "qty": "{{strategy.order.contracts}}",
      "price": "{{close}}",
-     "webhook_token": "***REMOVED***",
+     "webhook_token": "your_webhook_secret",
      "limit_order_retry": {
        "enabled": true,
        "check_delay_ms": 5000,
