@@ -49,7 +49,7 @@
  *                   example: "success"
  *                 message:
  *                   type: string
- *                   example: "2 Buy order request(s) received and will be processed sequentially"
+ *                   example: "Buy signal accepted and queued for ETHUSDT"
  *                 symbol:
  *                   type: string
  *                   example: "ETHUSDT"

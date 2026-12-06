@@ -104,8 +104,7 @@ export function getSwaggerDefinition() {
             },
             message: {
               type: "string",
-              example:
-                "2 Buy order request(s) received and will be processed sequentially",
+              example: "Buy signal accepted and queued for BTCUSDT",
             },
             symbol: {
               type: "string",

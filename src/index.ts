@@ -135,11 +135,11 @@ setupNodeProcessHandlers({
 // Connect WebSocket (non-blocking)
 bybitWebsocketClient.connect().catch((error: unknown) => {
   logWithContext(
-    LogLevel.Warn,
-    "WebSocket connection failed, will use REST API polling",
+    LogLevel.Error,
+    "WebSocket connection failed, orders cannot be placed until it reconnects",
     {
       error: error instanceof Error ? error.message : String(error),
-      note: "System will fall back to REST API polling for order status",
+      note: "Orders and fill tracking use the WebSocket only; there is no REST fallback",
     }
   );
 });
@@ -153,16 +153,16 @@ app.post(
     try {
       const body = req.body as WebhookPayload;
 
+      // The 202 below is sent right away; queue errors can only be logged
       symbolQueueCoordinator.queue(body).catch((error: unknown) => {
         logWithContext(LogLevel.Error, "Error queueing webhook", {
-          error,
+          error: error instanceof Error ? error.message : String(error),
         });
-        return res.status(500).json(createErrorResponse(error));
       });
 
       return res.status(202).json({
         status: "success",
-        message: `2 ${body.side} order request(s) received and will be processed sequentially`,
+        message: `${body.side} signal accepted and queued for ${body.symbol}`,
         symbol: body.symbol,
       });
     } catch (error) {
